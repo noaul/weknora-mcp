@@ -201,6 +201,14 @@ tests/      单元测试、集成测试和部署断言
 - `create_knowledge_from_file` 使用服务器本地路径，网页客户端不能直接上传任意本机文件路径
 - 全权限模式不会替代客户端自身对危险操作的确认机制
 
+## 相关项目
+
+本项目是 **[MCP Suite](https://github.com/noaul/mcp-suite)** 自托管远程 MCP 网关合集的一部分：
+
+- **[weknora-mcp](https://github.com/noaul/weknora-mcp)**（本仓库）— WeKnora 知识库 MCP 网关
+- **[wps-mcp](https://github.com/noaul/wps-mcp)** — 个人 WPS / 金山文档远程 MCP 网关
+- **[cloud-mail-mcp](https://github.com/noaul/cloud-mail-mcp)** — Cloudflare Workers 邮箱 MCP + REST API 网关
+
 ## License
 
 [MIT](LICENSE)
