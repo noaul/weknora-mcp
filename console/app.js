@@ -18,6 +18,8 @@ const CONFIG_FORMATS = [
 
 const EXAMPLE_KEY = "wkmcp_xxxxxxxxxxxxxxxx";
 
+const THEME_STORAGE_KEY = "weknora-mcp-theme";
+
 const ICONS = {
   copy: "M9 9h10v10H9zM5 15V5h10",
   chevron: "M9 6l6 6-6 6",
@@ -27,6 +29,8 @@ const ICONS = {
   plus: "M12 5v14M5 12h14",
   edit: "M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4",
   expand: "M6 9l6 6 6-6",
+  sun: "M12 3v2M12 19v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+  moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
 };
 
 const state = {
@@ -42,6 +46,7 @@ const state = {
   revealed: new Map(),
   configFormat: "http",
   connectionExpanded: false,
+  kbFilter: "",
 };
 
 const elements = {
@@ -53,16 +58,24 @@ const elements = {
   navOverview: document.querySelector("#nav-overview"),
   refresh: document.querySelector("#refresh-oauth-clients"),
   title: document.querySelector("#view-title"),
+  desc: document.querySelector("#view-desc"),
   overviewView: document.querySelector("#overview-view"),
+  overviewStrip: document.querySelector("#overview-endpoint-strip"),
   integrationView: document.querySelector("#client-view"),
   overviewClients: document.querySelector("#overview-clients"),
   enabledCount: document.querySelector("#oauth-enabled-count"),
   sessionCount: document.querySelector("#oauth-session-count"),
+  kbCount: document.querySelector("#overview-kb-count"),
   services: document.querySelector("#service-status"),
   updated: document.querySelector("#last-updated"),
   audit: document.querySelector("#audit-list"),
   toast: document.querySelector("#app-status"),
   logout: document.querySelector("#logout"),
+  themeToggle: document.querySelector("#theme-toggle"),
+  themeIcon: document.querySelector("#theme-icon"),
+  themeLabel: document.querySelector("#theme-label"),
+  sidebarDot: document.querySelector("#sidebar-gateway-dot"),
+  sidebarLabel: document.querySelector("#sidebar-gateway-label"),
   openSidebar: document.querySelector("#open-sidebar"),
   closeSidebar: document.querySelector("#close-sidebar"),
   scrim: document.querySelector("#sidebar-scrim"),
@@ -70,11 +83,49 @@ const elements = {
   confirmTitle: document.querySelector("#oauth-confirm-title"),
   confirmSummary: document.querySelector("#oauth-confirm-summary"),
   confirmAction: document.querySelector("#oauth-confirm-action"),
+  promptDialog: document.querySelector("#oauth-prompt-dialog"),
+  promptTitle: document.querySelector("#oauth-prompt-title"),
+  promptLabel: document.querySelector("#oauth-prompt-label"),
+  promptValue: document.querySelector("#oauth-prompt-value"),
   secretDialog: document.querySelector("#oauth-secret-dialog"),
   secretValue: document.querySelector("#oauth-secret-value"),
   secretLabel: document.querySelector("#oauth-secret-label"),
   copySecret: document.querySelector("#copy-oauth-secret"),
 };
+
+function getInitialTheme() {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // Ignore storage errors.
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function applyTheme(mode, persist = false) {
+  document.documentElement.setAttribute("data-theme", mode);
+  if (persist) {
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  const dark = mode === "dark";
+  if (elements.themeIcon) {
+    const path = elements.themeIcon.querySelector("path");
+    if (path) path.setAttribute("d", dark ? ICONS.sun : ICONS.moon);
+  }
+  if (elements.themeLabel) {
+    elements.themeLabel.textContent = dark ? "切换浅色主题" : "切换深色主题";
+  }
+  if (elements.themeToggle) {
+    elements.themeToggle.setAttribute("aria-label", dark ? "切换浅色主题" : "切换深色主题");
+  }
+}
+
+applyTheme(getInitialTheme());
 
 /* Utilities */
 
@@ -337,6 +388,30 @@ function confirmAction(title, summary, actionLabel, action, options = {}) {
   elements.confirmDialog.showModal();
 }
 
+function promptText(title, label, value) {
+  if (!elements.promptDialog) {
+    return Promise.resolve(window.prompt(label, value)?.trim() || null);
+  }
+  elements.promptTitle.textContent = title;
+  elements.promptLabel.textContent = label;
+  elements.promptValue.value = value || "";
+  elements.promptDialog.returnValue = "";
+  elements.promptDialog.showModal();
+  elements.promptValue.select();
+  return new Promise((resolve) => {
+    elements.promptDialog.addEventListener(
+      "close",
+      () =>
+        resolve(
+          elements.promptDialog.returnValue === "confirm"
+            ? elements.promptValue.value.trim()
+            : null,
+        ),
+      { once: true },
+    );
+  });
+}
+
 const credentialPath = (credential, suffix = "") =>
   `/mcp-console/api/credentials/${encodeURIComponent(credential.clientId)}${suffix}`;
 
@@ -407,6 +482,7 @@ function readHash() {
 function selectView(view, tab = "connection") {
   state.view = integrations().some(({ id }) => id === view) ? view : "overview";
   state.tab = tab;
+  state.kbFilter = "";
   setSidebar(false);
   render();
   window.scrollTo({ top: 0 });
@@ -414,6 +490,7 @@ function selectView(view, tab = "connection") {
 
 function selectTab(tab) {
   state.tab = tab;
+  state.kbFilter = "";
   render();
 }
 
@@ -440,28 +517,65 @@ function renderNav() {
   }
 }
 
+function renderSidebarStatus() {
+  const status = state.overview?.services?.gateway;
+  const healthy = status === "healthy";
+  if (elements.sidebarDot) {
+    elements.sidebarDot.className = `status-dot ${healthy ? "on" : "off"}`;
+  }
+  if (elements.sidebarLabel) {
+    elements.sidebarLabel.textContent = healthy ? "MCP 网关运行中" : "MCP 网关不可用";
+  }
+}
+
 /* Overview */
 
 function renderOverview() {
   const credentials = integrations().flatMap(({ credentials }) => credentials);
   const enabled = credentials.filter(({ enabled }) => enabled).length;
   const sessions = credentials.reduce((sum, { sessionCount = 0 }) => sum + sessionCount, 0);
+  const status = state.overview?.services?.gateway;
+  const healthy = status === "healthy";
   elements.enabledCount.textContent = `${enabled} / ${credentials.length}`;
   elements.sessionCount.textContent = String(sessions);
+  if (elements.kbCount) {
+    elements.kbCount.textContent = String(state.overview?.knowledgeBases?.length ?? 0);
+  }
+
+  if (elements.overviewStrip) {
+    elements.overviewStrip.replaceChildren();
+    const left = el("div", "status-strip-left");
+    const badges = el("div", "status-badges");
+    const gwBadge = el("span", `badge ${healthy ? "ok" : "off"}`);
+    gwBadge.append(el("span", `status-dot ${healthy ? "on" : "off"}`), document.createTextNode(healthy ? "MCP 网关运行中" : "MCP 网关不可用"));
+    badges.append(gwBadge);
+    if (state.data.oauth.unavailable) {
+      badges.append(badge("OAuth 状态异常", "off"));
+    } else {
+      badges.append(badge("OAuth 2.1 · API Key 已就绪", "info"));
+    }
+    const endpointLine = el("div", "endpoint-inline");
+    appendText(endpointLine, "span", "endpoint-label", "统一入口");
+    appendText(endpointLine, "code", "endpoint-value", state.data.mcpUrl);
+    const copy = button("复制地址", "ghost", () => copyText(state.data.mcpUrl, "MCP 地址"), ICONS.copy);
+    copy.classList.add("button-small");
+    endpointLine.append(copy);
+    left.append(badges, endpointLine);
+    elements.overviewStrip.append(left);
+  }
 
   elements.services.replaceChildren();
-  const status = state.overview?.services?.gateway;
   elements.services.append(
     row(
       "MCP 网关",
       `统一入口 ${state.data.mcpUrl}`,
-      status === "healthy" ? badge("正常", "ok") : badge("不可用", "off"),
+      healthy ? badge("正常", "ok") : badge("不可用", "off"),
     ),
   );
   if (state.data.oauth.unavailable) {
     elements.services.append(row("OAuth", "OAuth 凭据状态暂时无法读取", badge("不可用", "off")));
   }
-  elements.updated.textContent = `更新于 ${new Intl.DateTimeFormat("zh-CN", {
+  elements.updated.textContent = `同步于 ${new Intl.DateTimeFormat("zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
   }).format(new Date())}`;
@@ -700,8 +814,8 @@ function renderCredentialHeader(parent, integration, credential) {
   rename.title = "重命名";
   rename.setAttribute("aria-label", "重命名");
   rename.append(icon(ICONS.edit));
-  rename.addEventListener("click", () => {
-    const label = window.prompt("凭据名称（用途）", credential.label)?.trim();
+  rename.addEventListener("click", async () => {
+    const label = await promptText("重命名凭据", "凭据名称（用途）", credential.label);
     if (label && label !== credential.label) {
       updateCredential(credential, { label }, "名称已更新").catch(() =>
         showStatus("重命名失败", true),
@@ -916,8 +1030,31 @@ function renderKnowledgeControls(parent, credential, draft) {
   });
   body.append(row("默认知识库", "检索工具未指定知识库时使用", defaultSelect, "wrap-mobile"));
 
-  for (const kb of state.overview.knowledgeBases) {
+  const knowledgeBases = state.overview.knowledgeBases;
+  if (knowledgeBases.length > 4) {
+    const searchRow = el("div", "row knowledge-search-row");
+    const search = el("input", "text-input");
+    search.type = "search";
+    search.placeholder = `筛选知识库（共 ${knowledgeBases.length} 个）…`;
+    search.value = state.kbFilter;
+    search.setAttribute("aria-label", "筛选知识库");
+    search.addEventListener("input", () => {
+      state.kbFilter = search.value;
+      const query = state.kbFilter.trim().toLowerCase();
+      for (const item of body.querySelectorAll(".knowledge-row")) {
+        const matched = !query || item.dataset.search.includes(query);
+        item.hidden = !matched;
+      }
+    });
+    searchRow.append(search);
+    body.append(searchRow);
+  }
+
+  const query = state.kbFilter.trim().toLowerCase();
+  for (const kb of knowledgeBases) {
     const node = el("label", `row knowledge-row${allScope ? " disabled" : ""}`);
+    node.dataset.search = `${kb.name} ${kb.id}`.toLowerCase();
+    if (query && !node.dataset.search.includes(query)) node.hidden = true;
     const allowed = document.createElement("input");
     allowed.type = "checkbox";
     allowed.checked = allScope || draft.allowedKbIds.has(kb.id);
@@ -935,7 +1072,7 @@ function renderKnowledgeControls(parent, credential, draft) {
     appendText(names, "span", "row-title", kb.name);
     appendText(names, "span", "row-value", kb.id);
     node.append(allowed, names);
-    if (kb.id === draft.defaultKbId) node.append(badge("默认"));
+    if (kb.id === draft.defaultKbId) node.append(badge("默认", "info"));
     body.append(node);
   }
   parent.append(section);
@@ -1106,10 +1243,16 @@ function renderIntegration(integration) {
 
 function render() {
   renderNav();
+  renderSidebarStatus();
   const integration = currentIntegration();
   elements.overviewView.hidden = Boolean(integration);
   elements.integrationView.hidden = !integration;
-  elements.title.textContent = integration ? "MCP 接入" : "概览";
+  elements.title.textContent = integration ? integration.label : "概览";
+  if (elements.desc) {
+    elements.desc.textContent = integration
+      ? `${integration.kind === "oauth" ? "OAuth 2.1 客户端" : "Bearer API Key"} · 独立权限与知识库范围管理`
+      : "服务状态、接入方式与变更审计";
+  }
   document.title = integration ? `${integration.label} · WeKnora MCP 管理` : "WeKnora MCP 管理";
   if (integration) renderIntegration(integration);
   else renderOverview();
@@ -1119,6 +1262,7 @@ function render() {
 async function loadAll(showMessage = false) {
   elements.list.setAttribute("aria-busy", "true");
   elements.refresh.disabled = true;
+  elements.refresh.querySelector("svg")?.classList.add("spin");
   try {
     const [session, overview, data] = await Promise.all([
       request("/mcp-console/api/session"),
@@ -1138,10 +1282,18 @@ async function loadAll(showMessage = false) {
   } finally {
     elements.list.setAttribute("aria-busy", "false");
     elements.refresh.disabled = false;
+    elements.refresh.querySelector("svg")?.classList.remove("spin");
   }
 }
 
 elements.navOverview.addEventListener("click", () => selectView("overview"));
+elements.themeToggle?.addEventListener("click", () => {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  applyTheme(next, true);
+});
+for (const node of document.querySelectorAll("dialog [data-close]")) {
+  node.addEventListener("click", () => node.closest("dialog")?.close("cancel"));
+}
 elements.openSidebar.addEventListener("click", () => setSidebar(true));
 elements.closeSidebar.addEventListener("click", () => setSidebar(false));
 elements.scrim.addEventListener("click", () => setSidebar(false));

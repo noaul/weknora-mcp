@@ -1,19 +1,50 @@
-/* Login and OAuth authorization pages; matches the management console. */
+/* Login and OAuth authorization pages — unified design system (Light + Dark). */
 
 :root {
-  --text: #0d0d0d;
-  --text-secondary: #5d5d5d;
-  --border: #c2c8d0;
-  --surface-soft: #f4f4f4;
-  --primary: #0d0d0d;
-  --primary-hover: #2f2f2f;
-  --focus: #0285ff;
-  --danger: #d00e17;
-  --danger-soft: #fdf1f0;
+  --bg-canvas: #f5f6f8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f8f9fb;
+  --bg-hover: #f1f4f9;
+  --border-subtle: #e6e8ee;
+  --border-default: #d6dae3;
+  --border-strong: #bcc3d0;
+  --text-primary: #111827;
+  --text-secondary: #475467;
+  --text-muted: #667085;
+  --accent: #0f766e;
+  --accent-hover: #115e59;
+  --accent-soft: #f0fdfa;
+  --accent-border: #99f6e4;
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+  --danger-border: #fecdca;
+  --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08), 0 2px 6px rgba(16, 24, 40, 0.04);
   --font:
-    ui-sans-serif, -apple-system, system-ui, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", Helvetica, Arial,
-    sans-serif;
+    "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Microsoft YaHei", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: #0b0e14;
+    --bg-surface: #121620;
+    --bg-subtle: #161b26;
+    --bg-hover: #1b2230;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --border-default: rgba(255, 255, 255, 0.14);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --text-primary: #f1f5f9;
+    --text-secondary: #9aa6b8;
+    --text-muted: #6f7c91;
+    --accent: #0d9488;
+    --accent-hover: #0f766e;
+    --accent-soft: rgba(20, 184, 166, 0.14);
+    --accent-border: rgba(45, 212, 191, 0.3);
+    --danger: #f87171;
+    --danger-soft: rgba(239, 68, 68, 0.14);
+    --danger-border: rgba(248, 113, 113, 0.3);
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
 }
 
 *,
@@ -25,108 +56,180 @@
 body {
   margin: 0;
   min-height: 100vh;
-  padding: 72px 20px 40px;
-  background: #ffffff;
-  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
   font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
 }
 
 .card {
   width: 100%;
-  max-width: 360px;
-  margin: 0 auto;
+  max-width: 420px;
+  padding: 28px 26px 24px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  box-shadow: var(--shadow-md);
+}
+
+.brand-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.brand-mark {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  color: var(--accent);
+}
+
+.brand-mark svg {
+  width: 36px;
+  height: 36px;
+}
+
+.brand-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.brand-meta strong {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.brand-meta span {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 h1 {
-  margin: 0 0 8px;
-  font-size: 28px;
-  font-weight: 600;
-  text-align: center;
+  margin: 0 0 6px;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
 .lead {
-  margin: 0 0 24px;
+  margin: 0 0 18px;
   color: var(--text-secondary);
-  text-align: center;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 
 .hint {
-  margin: 0 0 20px;
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.55;
 }
 
 .error {
   margin: 0 0 16px;
-  padding: 10px 14px;
-  border-radius: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 form {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 14px;
 }
 
 label {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
+  color: var(--text-primary);
 }
 
 input {
   width: 100%;
-  height: 52px;
-  padding: 0 16px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
   font: inherit;
-  font-size: 16px;
-  color: var(--text);
-  background: #ffffff;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 input:focus {
   outline: none;
-  border-color: var(--focus);
-  box-shadow: 0 0 0 1px var(--focus);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 button {
-  height: 52px;
-  border: 0;
-  border-radius: 999px;
-  background: var(--primary);
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
   color: #ffffff;
   font: inherit;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 button:hover {
-  background: var(--primary-hover);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 button.secondary {
-  border: 1px solid var(--border);
-  background: #ffffff;
-  color: var(--text);
+  border-color: var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
 }
 
 button.secondary:hover {
-  background: var(--surface-soft);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
 }
 
 .actions {
   display: grid;
   grid-template-columns: 2fr 1fr;
   gap: 10px;
-  margin-top: 6px;
+  margin-top: 4px;
+}
+
+.footnote {
+  margin: 16px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
 }

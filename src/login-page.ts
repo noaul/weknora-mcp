@@ -2,6 +2,11 @@
 
 export const LOGIN_STYLESHEET_PATH = "/mcp-console/assets/login.css";
 
+const BRAND_HEADER = `<div class="brand-head">
+<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 36 36" fill="none"><rect width="36" height="36" rx="9" fill="currentColor"/><path d="M9.5 11.5L13.5 24.5L18 14L22.5 24.5L26.5 11.5" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="27.5" cy="9.5" r="3" fill="#5eead4"/></svg></span>
+<span class="brand-meta"><strong>WeKnora MCP</strong><span>管理控制台与 OAuth 网关</span></span>
+</div>`;
+
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
@@ -11,20 +16,23 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function page(title: string, body: string): string {
+function page(title: string, body: string, footnote = "独立管理控制台 · 仅向已授权管理员开放"): string {
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(title)}</title>
 <link rel="stylesheet" href="${LOGIN_STYLESHEET_PATH}">
 </head>
 <body>
 <main class="card">
+${BRAND_HEADER}
 ${body}
 </main>
+<p class="footnote">${escapeHtml(footnote)}</p>
 </body>
 </html>`;
 }
@@ -84,6 +92,7 @@ ${credentialFields(options.username)}
 <button type="submit" name="decision" value="deny" class="secondary" formnovalidate>拒绝</button>
 </div>
 </form>`,
+    "授权后可在控制台中随时停用或调整该凭据的权限",
   );
 }
 
