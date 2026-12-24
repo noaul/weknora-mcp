@@ -21,7 +21,9 @@ describe("console assets", () => {
     expect(script).toContain("知识库范围");
     expect(html).toContain('aria-live="polite"');
     expect(css).toContain("@media (max-width: 760px)");
-    expect(css).not.toMatch(/linear-gradient|radial-gradient/i);
+    expect(css).toContain("radial-gradient");
+    expect(css).toContain("backdrop-filter");
+    expect(script).toContain("PKCE S256");
     expect(script).toContain("/mcp-console/api/session");
     expect(script).toContain("/mcp-console/api/overview");
     expect(script).toContain("/mcp-console/api/integrations");

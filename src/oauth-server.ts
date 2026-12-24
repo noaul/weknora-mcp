@@ -7,20 +7,36 @@ import { exportJWK, generateKeyPair, importJWK, SignJWT, type JWK, type CryptoKe
 import { z } from "zod";
 
 import type { FileAdminUserStore, LoginThrottle } from "./admin-users.js";
+import type { KnowledgePolicyActor } from "./knowledge-policy.js";
 import { authorizePage, errorPage } from "./login-page.js";
 import {
+  clientRecordSchema,
+  detectOAuthProvider,
+  generateClientSecret,
+  hashClientSecret,
+  isPublicOAuthClient,
   MCP_OAUTH_SCOPE,
+  OAuthClientError,
   oauthEndpoints,
+  validateOAuthRedirectUri,
+  type ClientAuthMethod,
   type FileOAuthClientStore,
   type OAuthClientRecord,
+  type OAuthProvider,
   REFRESH_IDLE_MS,
 } from "./oauth-clients.js";
+import { SlidingWindowLimiter } from "./rate-limit.js";
 
 export const ACCESS_TOKEN_TTL_SECONDS = 600;
 const CODE_TTL_MS = 60_000;
 const AUTHORIZE_FORM_TTL_MS = 15 * 60_000;
+const PENDING_DCR_TTL_MS = 30 * 60_000;
 const MAX_PENDING_CODES = 256;
+const MAX_PENDING_DCR_CLIENTS = 256;
+const DCR_RATE_LIMIT_PER_MINUTE = 30;
 const SIGNING_ALG = "ES256";
+const SUPPORTED_AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"] as const;
+const SUPPORTED_GRANT_TYPES = new Set(["authorization_code", "refresh_token"]);
 /** Scopes granted when requested; weknora:mcp is always granted. */
 const OPTIONAL_SCOPES = new Set(["openid", "offline_access"]);
 
@@ -82,6 +98,20 @@ interface PendingCode {
   expiresAt: number;
 }
 
+interface PendingDynamicClient {
+  record: OAuthClientRecord;
+  provider: OAuthProvider;
+  expiresAt: number;
+}
+
+export interface AuthorizedDynamicClientInfo {
+  clientId: string;
+  label: string;
+  provider: OAuthProvider;
+  redirectUris: string[];
+  tokenEndpointAuthMethod: ClientAuthMethod;
+}
+
 export interface OAuthServerOptions {
   issuer: string;
   /** The protected MCP resource; the audience of every access token. */
@@ -94,6 +124,11 @@ export interface OAuthServerOptions {
   formSecret: Buffer;
   /** Display name of a client, e.g. its console label. */
   clientLabel?: (clientId: string) => Promise<string | undefined>;
+  /** Invoked when a pending dynamically registered client is approved by an administrator. */
+  onClientAuthorized?: (
+    client: AuthorizedDynamicClientInfo,
+    actor: KnowledgePolicyActor,
+  ) => Promise<void>;
   now?: () => number;
 }
 
@@ -155,52 +190,279 @@ function formString(body: unknown, key: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+function setOAuthCors(reply: FastifyReply, methods = "GET, POST, OPTIONS"): FastifyReply {
+  return reply
+    .header("Access-Control-Allow-Origin", "*")
+    .header("Access-Control-Allow-Methods", methods)
+    .header("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
+    .header("Access-Control-Max-Age", "86400");
+}
+
+function dynamicClientPrefix(provider: OAuthProvider): string {
+  switch (provider) {
+    case "ChatGPT":
+      return "chatgpt-dcr";
+    case "Claude":
+      return "claude-dcr";
+    case "Gemini":
+      return "gemini-dcr";
+    default:
+      return "oauth-dcr";
+  }
+}
+
+function defaultDynamicLabel(provider: OAuthProvider, redirectUri: string): string {
+  const host = new URL(redirectUri).host;
+  return provider === "OAuth" ? `OAuth (${host})` : `${provider} (${host})`;
+}
+
 /**
  * Embedded OAuth 2.1 authorization server for the MCP clients. It keeps the
- * Keycloak realm's issuer and endpoint paths, so connectors configured with
- * the former endpoints, client ids and secrets keep working.
+ * Keycloak realm's issuer and endpoint paths while supporting RFC 7591 Dynamic
+ * Client Registration and public PKCE S256 clients for zero-secret login.
  */
 export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOptions): void {
   const endpoints = oauthEndpoints(options.issuer);
-  const issuerPath = new URL(endpoints.issuer).pathname;
+  const issuerPath = new URL(endpoints.issuer).pathname.replace(/\/$/, "");
   const issuerOrigin = new URL(endpoints.issuer).origin;
   const now = options.now ?? Date.now;
   const codes = new Map<string, PendingCode>();
+  const pendingClients = new Map<string, PendingDynamicClient>();
+  const dcrLimiter = new SlidingWindowLimiter(DCR_RATE_LIMIT_PER_MINUTE, 60_000);
+
+  function prunePendingClients(): void {
+    const current = now();
+    for (const [id, entry] of pendingClients) {
+      if (entry.expiresAt <= current) pendingClients.delete(id);
+    }
+  }
+
+  async function resolveClient(
+    clientId: string,
+  ): Promise<{ client: OAuthClientRecord; pending?: PendingDynamicClient } | undefined> {
+    const persisted = await options.clients.getClient(clientId);
+    if (persisted) return { client: persisted };
+    prunePendingClients();
+    const pending = pendingClients.get(clientId);
+    return pending ? { client: pending.record, pending } : undefined;
+  }
 
   const metadata = {
     issuer: endpoints.issuer,
     authorization_endpoint: endpoints.authorizationEndpoint,
     token_endpoint: endpoints.tokenEndpoint,
+    registration_endpoint: endpoints.registrationEndpoint,
     jwks_uri: endpoints.jwksUri,
     revocation_endpoint: endpoints.revocationEndpoint,
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
-    revocation_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
+    token_endpoint_auth_methods_supported: [...SUPPORTED_AUTH_METHODS],
+    revocation_endpoint_auth_methods_supported: [...SUPPORTED_AUTH_METHODS],
     scopes_supported: [MCP_OAUTH_SCOPE, ...OPTIONAL_SCOPES],
     subject_types_supported: ["public"],
     id_token_signing_alg_values_supported: [SIGNING_ALG],
     authorization_response_iss_parameter_supported: true,
   };
-  for (const path of [
+
+  const discoveryPaths = new Set([
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/openid-configuration",
     `/.well-known/oauth-authorization-server${issuerPath}`,
     `/.well-known/openid-configuration${issuerPath}`,
     `${issuerPath}/.well-known/oauth-authorization-server`,
     `${issuerPath}/.well-known/openid-configuration`,
-  ]) {
-    app.get(path, async (_request, reply) =>
-      reply.header("Access-Control-Allow-Origin", "*").send(metadata),
-    );
+  ]);
+
+  for (const path of discoveryPaths) {
+    app.options(path, async (_request, reply) => setOAuthCors(reply, "GET, OPTIONS").code(204).send());
+    app.get(path, async (_request, reply) => setOAuthCors(reply, "GET, OPTIONS").send(metadata));
   }
 
-  app.get(`${issuerPath}/protocol/openid-connect/certs`, async (_request, reply) =>
-    reply
-      .header("Access-Control-Allow-Origin", "*")
+  const certsPath = `${issuerPath}/protocol/openid-connect/certs`;
+  app.options(certsPath, async (_request, reply) => setOAuthCors(reply, "GET, OPTIONS").code(204).send());
+  app.get(certsPath, async (_request, reply) =>
+    setOAuthCors(reply, "GET, OPTIONS")
       .header("Cache-Control", "public, max-age=300")
       .send({ keys: [options.signingKey.publicJwk] }),
   );
+
+  // --- RFC 7591 dynamic client registration ------------------------------
+
+  async function handleRegistration(request: FastifyRequest, reply: FastifyReply) {
+    setOAuthCors(reply, "POST, OPTIONS");
+    const rate = dcrLimiter.consume(request.ip, now());
+    if (!rate.allowed) {
+      reply.header("Retry-After", Math.max(1, Math.ceil((rate.retryAfterMs ?? 1_000) / 1_000)));
+      return reply.code(429).send({
+        error: "temporarily_unavailable",
+        error_description: "Too many client registration requests",
+      });
+    }
+
+    if (!request.body || typeof request.body !== "object" || Array.isArray(request.body)) {
+      return reply.code(400).send({
+        error: "invalid_client_metadata",
+        error_description: "Registration body must be a JSON object",
+      });
+    }
+    const body = request.body as Record<string, unknown>;
+
+    if (
+      !Array.isArray(body.redirect_uris) ||
+      body.redirect_uris.length === 0 ||
+      body.redirect_uris.length > 20 ||
+      !body.redirect_uris.every((entry): entry is string => typeof entry === "string")
+    ) {
+      return reply.code(400).send({
+        error: "invalid_redirect_uri",
+        error_description: "redirect_uris must be a non-empty array of exact callback URLs",
+      });
+    }
+    let redirectUris: string[];
+    try {
+      redirectUris = [
+        ...new Set(
+          body.redirect_uris.map((uri) => validateOAuthRedirectUri(uri, { allowLoopback: true })),
+        ),
+      ];
+    } catch (error) {
+      return reply.code(400).send({
+        error: "invalid_redirect_uri",
+        error_description:
+          error instanceof OAuthClientError ? error.message : "Invalid redirect URI",
+      });
+    }
+
+    if (body.client_name !== undefined && (typeof body.client_name !== "string" || body.client_name.length > 200)) {
+      return reply.code(400).send({
+        error: "invalid_client_metadata",
+        error_description: "client_name must be a string up to 200 characters",
+      });
+    }
+    const rawName = typeof body.client_name === "string" ? body.client_name.trim() : "";
+
+    const rawAuthMethod = body.token_endpoint_auth_method;
+    if (
+      rawAuthMethod !== undefined &&
+      (typeof rawAuthMethod !== "string" ||
+        !(SUPPORTED_AUTH_METHODS as readonly string[]).includes(rawAuthMethod))
+    ) {
+      return reply.code(400).send({
+        error: "invalid_client_metadata",
+        error_description:
+          "Supported token_endpoint_auth_method values are none, client_secret_post, and client_secret_basic",
+      });
+    }
+    // RFC 7591 Section 2 defaults omitted token_endpoint_auth_method to client_secret_basic.
+    const requestedAuthMethod = (rawAuthMethod as (typeof SUPPORTED_AUTH_METHODS)[number] | undefined) ?? "client_secret_basic";
+
+    let grantTypes = ["authorization_code", "refresh_token"];
+    if (body.grant_types !== undefined) {
+      if (
+        !Array.isArray(body.grant_types) ||
+        body.grant_types.length === 0 ||
+        !body.grant_types.every(
+          (entry): entry is string => typeof entry === "string" && SUPPORTED_GRANT_TYPES.has(entry),
+        ) ||
+        !body.grant_types.includes("authorization_code")
+      ) {
+        return reply.code(400).send({
+          error: "invalid_client_metadata",
+          error_description: "grant_types must include authorization_code and only supported grants",
+        });
+      }
+      grantTypes = [...new Set(body.grant_types)];
+    }
+
+    let responseTypes = ["code"];
+    if (body.response_types !== undefined) {
+      if (
+        !Array.isArray(body.response_types) ||
+        body.response_types.length === 0 ||
+        !body.response_types.every((entry) => entry === "code")
+      ) {
+        return reply.code(400).send({
+          error: "invalid_client_metadata",
+          error_description: "Only the code response_type is supported",
+        });
+      }
+      responseTypes = ["code"];
+    }
+
+    if (body.scope !== undefined && (typeof body.scope !== "string" || body.scope.length > 1_000)) {
+      return reply.code(400).send({
+        error: "invalid_client_metadata",
+        error_description: "Invalid scope metadata",
+      });
+    }
+    const scope = grantedScope(typeof body.scope === "string" ? body.scope : undefined);
+
+    const provider = detectOAuthProvider({ redirectUris, clientName: rawName });
+    const label = (rawName || defaultDynamicLabel(provider, redirectUris[0]!)).slice(0, 60);
+    const clientId = `${dynamicClientPrefix(provider)}-${randomBytes(6).toString("hex")}`;
+    const issuedAtMs = now();
+    const clientSecret = requestedAuthMethod === "none" ? undefined : generateClientSecret();
+
+    const record = clientRecordSchema.parse({
+      clientId,
+      label,
+      ...(clientSecret
+        ? {
+            secretSha256: hashClientSecret(clientSecret),
+            tokenEndpointAuthMethod: "client_secret" as const,
+          }
+        : {
+            tokenEndpointAuthMethod: "none" as const,
+          }),
+      dynamic: true,
+      enabled: true,
+      redirectUris,
+      createdAt: new Date(issuedAtMs).toISOString(),
+    });
+
+    prunePendingClients();
+    while (pendingClients.size >= MAX_PENDING_DCR_CLIENTS) {
+      const oldest = pendingClients.keys().next().value;
+      if (typeof oldest !== "string") break;
+      pendingClients.delete(oldest);
+    }
+    pendingClients.set(clientId, {
+      record,
+      provider,
+      expiresAt: issuedAtMs + PENDING_DCR_TTL_MS,
+    });
+
+    return reply
+      .code(201)
+      .header("Cache-Control", "no-store")
+      .header("Pragma", "no-cache")
+      .send({
+        client_id: clientId,
+        client_id_issued_at: Math.floor(issuedAtMs / 1_000),
+        ...(clientSecret
+          ? {
+              client_secret: clientSecret,
+              client_secret_expires_at: 0,
+            }
+          : {}),
+        client_name: label,
+        redirect_uris: redirectUris,
+        grant_types: grantTypes,
+        response_types: responseTypes,
+        token_endpoint_auth_method: requestedAuthMethod,
+        scope,
+      });
+  }
+
+  for (const regPath of [
+    `${issuerPath}/register`,
+    `${issuerPath}/protocol/openid-connect/registrations`,
+  ]) {
+    app.options(regPath, async (_request, reply) => setOAuthCors(reply, "POST, OPTIONS").code(204).send());
+    app.post(regPath, handleRegistration);
+  }
 
   // --- authorization endpoint -------------------------------------------
 
@@ -260,7 +522,8 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
       return sendError(reply, 400, "授权请求缺少 client_id 或 redirect_uri。");
     }
     const params = query.data;
-    const client = await options.clients.getClient(params.client_id!);
+    const resolved = await resolveClient(params.client_id!);
+    const client = resolved?.client;
     if (!client || !client.enabled) {
       return sendError(reply, 400, "该 OAuth 客户端不存在或已停用。");
     }
@@ -292,15 +555,19 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     if (params.prompt?.split(/\s+/).includes("none")) {
       return fail("login_required", "Interactive login is required");
     }
-    return renderAuthorize(reply, {
-      clientId: client.clientId,
-      redirectUri: params.redirect_uri!,
-      scope: grantedScope(params.scope),
-      state: params.state,
-      nonce: params.nonce,
-      codeChallenge: params.code_challenge,
-      issuedAt: now(),
-    }, client);
+    return renderAuthorize(
+      reply,
+      {
+        clientId: client.clientId,
+        redirectUri: params.redirect_uri!,
+        scope: grantedScope(params.scope),
+        state: params.state,
+        nonce: params.nonce,
+        codeChallenge: params.code_challenge,
+        issuedAt: now(),
+      },
+      client,
+    );
   });
 
   app.post(`${issuerPath}/protocol/openid-connect/auth`, async (request, reply) => {
@@ -314,11 +581,13 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     if (!form.success || !authorization) {
       return sendError(reply, 400, "授权页面已过期，请返回应用重新发起连接。");
     }
-    const client = await options.clients.getClient(authorization.clientId);
+    const resolved = await resolveClient(authorization.clientId);
+    let client = resolved?.client;
     if (!client || !client.enabled || !client.redirectUris.includes(authorization.redirectUri)) {
       return sendError(reply, 400, "该 OAuth 客户端不存在或已停用。");
     }
     if (form.data.decision === "deny") {
+      if (resolved?.pending) pendingClients.delete(authorization.clientId);
       return reply.redirect(
         redirectWith(authorization.redirectUri, {
           error: "access_denied",
@@ -356,6 +625,21 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     }
     options.throttle.reset(ip);
 
+    if (resolved?.pending) {
+      client = await options.clients.registerDynamicClient(resolved.pending.record);
+      pendingClients.delete(client.clientId);
+      await options.onClientAuthorized?.(
+        {
+          clientId: client.clientId,
+          label: client.label,
+          provider: resolved.pending.provider,
+          redirectUris: client.redirectUris,
+          tokenEndpointAuthMethod: isPublicOAuthClient(client) ? "none" : "client_secret",
+        },
+        { subject: identity.subject, username: identity.username },
+      );
+    }
+
     for (const [key, pending] of codes) {
       if (pending.expiresAt <= now()) codes.delete(key);
     }
@@ -384,7 +668,7 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     );
   });
 
-  // --- token endpoint ----------------------------------------------------
+  // --- token & revocation endpoints --------------------------------------
 
   async function oauthError(
     reply: FastifyReply,
@@ -392,11 +676,12 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     error: string,
     description: string,
   ) {
+    setOAuthCors(reply, "POST, OPTIONS");
     if (status === 401) reply.header("WWW-Authenticate", 'Basic realm="weknora"');
     return reply.code(status).header("Pragma", "no-cache").send({ error, error_description: description });
   }
 
-  /** Client authentication with client_secret_basic or client_secret_post. */
+  /** Client authentication with none (public PKCE), client_secret_basic, or client_secret_post. */
   async function authenticateClient(request: FastifyRequest): Promise<OAuthClientRecord | undefined> {
     let clientId = formString(request.body, "client_id");
     let secret = formString(request.body, "client_secret");
@@ -414,7 +699,10 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
         return undefined;
       }
     }
-    if (!clientId || !secret) return undefined;
+    if (!clientId) return undefined;
+    if (!secret) {
+      return options.clients.authenticatePublicClient(clientId);
+    }
     return options.clients.authenticateClient(clientId, secret);
   }
 
@@ -443,7 +731,10 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
       .sign(options.signingKey.privateKey);
   }
 
-  app.post(`${issuerPath}/protocol/openid-connect/token`, async (request, reply) => {
+  const tokenPath = `${issuerPath}/protocol/openid-connect/token`;
+  app.options(tokenPath, async (_request, reply) => setOAuthCors(reply, "POST, OPTIONS").code(204).send());
+  app.post(tokenPath, async (request, reply) => {
+    setOAuthCors(reply, "POST, OPTIONS");
     const client = await authenticateClient(request);
     if (!client) return oauthError(reply, 401, "invalid_client", "Client authentication failed");
     const resource = (request.body as Record<string, unknown> | undefined)?.resource;
@@ -506,7 +797,10 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     return oauthError(reply, 400, "unsupported_grant_type", "Unsupported grant_type");
   });
 
-  app.post(`${issuerPath}/protocol/openid-connect/revoke`, async (request, reply) => {
+  const revokePath = `${issuerPath}/protocol/openid-connect/revoke`;
+  app.options(revokePath, async (_request, reply) => setOAuthCors(reply, "POST, OPTIONS").code(204).send());
+  app.post(revokePath, async (request, reply) => {
+    setOAuthCors(reply, "POST, OPTIONS");
     const client = await authenticateClient(request);
     if (!client) return oauthError(reply, 401, "invalid_client", "Client authentication failed");
     const token = formString(request.body, "token");
@@ -516,5 +810,4 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     await options.clients.revokeRefreshToken(client.clientId, token);
     return reply.code(200).send();
   });
-
 }

@@ -22,7 +22,8 @@ import {
   OAuthClientError,
   MCP_OAUTH_SCOPE,
   OAUTH_PROVIDERS,
-  validateRedirectUri,
+  oauthEndpoints,
+  validateOAuthRedirectUri,
   type FileOAuthClientStore,
   type OAuthClientState,
   type OAuthProvider,
@@ -160,7 +161,7 @@ export interface BuildConsoleAppOptions {
   logLevel?: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
 }
 
-type IntegrationId = "chatgpt" | "claude" | "gemini" | "apikey";
+type IntegrationId = "chatgpt" | "claude" | "gemini" | "other" | "apikey";
 
 const INTEGRATIONS: Array<{
   id: IntegrationId;
@@ -170,11 +171,12 @@ const INTEGRATIONS: Array<{
   { id: "chatgpt", label: "ChatGPT", provider: "ChatGPT" },
   { id: "claude", label: "Claude", provider: "Claude" },
   { id: "gemini", label: "Gemini", provider: "Gemini" },
+  { id: "other", label: "其他 OAuth", provider: "OAuth" },
   { id: "apikey", label: "API Key", provider: "Token" },
 ];
 
 const integrationParamsSchema = z.object({
-  integration: z.enum(["chatgpt", "claude", "gemini", "apikey"]),
+  integration: z.enum(["chatgpt", "claude", "gemini", "other", "apikey"]),
 });
 const credentialParamsSchema = z.object({
   clientId: z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/),
@@ -413,7 +415,45 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
       .redirect(options.publicUrl.pathname, 303);
   });
 
-  if (options.oauthServer) registerOAuthServer(app, options.oauthServer);
+  if (options.oauthServer) {
+    const upstreamOnAuthorized = options.oauthServer.onClientAuthorized;
+    const upstreamClientLabel = options.oauthServer.clientLabel;
+    registerOAuthServer(app, {
+      ...options.oauthServer,
+      clientLabel: async (clientId) =>
+        (await upstreamClientLabel?.(clientId)) ??
+        (await options.accessPolicyStore.read()).clients.find(
+          (client) => client.clientId === clientId,
+        )?.label,
+      onClientAuthorized: async (client, actor) => {
+        const policy = await options.accessPolicyStore.read();
+        if (!policy.clients.some((entry) => entry.clientId === client.clientId)) {
+          const baseAccess = options.accessPolicyStore.defaultAccess({
+            clientId: client.clientId,
+            label: client.label,
+            provider: client.provider,
+          });
+          await options.accessPolicyStore.addClients(
+            [
+              {
+                ...baseAccess,
+                capabilities: ["knowledge.read"],
+              },
+            ],
+            actor,
+          );
+          await options.accessPolicyStore.appendAudit("oauth_client.dynamic_registered", actor, {
+            clientId: client.clientId,
+            label: client.label,
+            provider: client.provider,
+            redirectUris: client.redirectUris,
+            tokenEndpointAuthMethod: client.tokenEndpointAuthMethod,
+          });
+        }
+        await upstreamOnAuthorized?.(client, actor);
+      },
+    });
+  }
 
   app.get("/mcp-console/api/session", async (request, reply) => {
     const session = await requireSession(request, reply);
@@ -476,12 +516,17 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
       request.log.warn({ error: error instanceof Error ? error.name : "UnknownError" });
     }
     const keysByClient = new Map<string, StaticKeySummary>(keys.map((key) => [key.clientId, key]));
+    const baseEndpoints = options.oauthClientManager.endpoints();
 
     return {
       capabilities: MCP_CAPABILITIES,
       mcpUrl,
       scope: MCP_OAUTH_SCOPE,
-      oauth: { ...options.oauthClientManager.endpoints(), unavailable: oauthError },
+      oauth: {
+        ...baseEndpoints,
+        registrationEndpoint: oauthEndpoints(baseEndpoints.issuer).registrationEndpoint,
+        unavailable: oauthError,
+      },
       integrations: INTEGRATIONS.map((integration) => {
         const entries = policy.clients.filter(({ provider }) => provider === integration.provider);
         if (integration.provider === "Token") {
@@ -508,6 +553,8 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
           defaultRedirectUri: OAUTH_PROVIDERS[integration.provider].defaultRedirectUri,
           credentials: entries.map((access) => {
             const state = states.get(access.clientId);
+            const tokenEndpointAuthMethod = state?.tokenEndpointAuthMethod ?? "client_secret";
+            const hasSecret = state?.hasSecret ?? tokenEndpointAuthMethod !== "none";
             return {
               clientId: access.clientId,
               label: access.label,
@@ -516,6 +563,9 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
               enabled: state?.enabled ?? false,
               redirectUri: state?.redirectUri ?? "",
               sessionCount: state?.sessionCount ?? 0,
+              hasSecret,
+              tokenEndpointAuthMethod,
+              dynamic: state?.dynamic ?? false,
               access,
             };
           }),
@@ -573,10 +623,12 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
     }
 
     const provider = integration.provider;
+    const allowLoopback = provider === "OAuth";
     let redirectUri: string;
     try {
-      redirectUri = validateRedirectUri(
+      redirectUri = validateOAuthRedirectUri(
         body.data.redirectUri ?? OAUTH_PROVIDERS[provider].defaultRedirectUri,
+        { allowLoopback },
       );
     } catch (error) {
       if (error instanceof OAuthClientError) {
@@ -591,6 +643,7 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
         clientId,
         label: body.data.label,
         redirectUri,
+        ...(allowLoopback ? { allowLoopback: true } : {}),
       });
     } catch (error) {
       request.log.warn({ error: error instanceof Error ? error.message : "UnknownError" });
@@ -732,6 +785,9 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
     } catch (error) {
       if (error instanceof StaticTokenError) {
         return reply.code(404).send({ error: "api_key_not_found" });
+      }
+      if (error instanceof OAuthClientError && error.message.includes("Public OAuth client")) {
+        return reply.code(400).send({ error: "public_client_has_no_secret" });
       }
       request.log.warn({ error: error instanceof Error ? error.name : "UnknownError" });
       return reply.code(502).send({ error: "secret_rotation_failed" });

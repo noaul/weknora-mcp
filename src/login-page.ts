@@ -81,7 +81,7 @@ export function authorizePage(options: {
     "授权访问 · WeKnora",
     `<h1>授权访问</h1>
 <p class="lead"><strong>${escapeHtml(options.clientLabel)}</strong> 请求访问你的 WeKnora 知识库 MCP。</p>
-<p class="hint">授权后将跳转到 ${escapeHtml(options.redirectHost)}。可访问的工具与知识库由控制台中该凭据的权限决定。</p>
+<p class="hint">授权后将跳转到 ${escapeHtml(options.redirectHost)}。新接入的应用默认只读指定知识库。请核对回调域名与应用身份。</p>
 ${errorBlock(options.error)}
 <form method="post" action="${escapeHtml(options.action)}">
 <input type="hidden" name="request" value="${escapeHtml(options.request)}">

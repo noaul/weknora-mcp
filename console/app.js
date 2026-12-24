@@ -495,7 +495,7 @@ function selectTab(tab) {
 }
 
 function integrationAvatar(integration, large = false) {
-  const initial = { chatgpt: "G", claude: "C", gemini: "✦", apikey: "K" }[integration.id] || "?";
+  const initial = { chatgpt: "G", claude: "C", gemini: "✦", other: "O", apikey: "K" }[integration.id] || "?";
   return el("span", `client-avatar avatar-${integration.id}${large ? " large" : ""}`, initial);
 }
 
@@ -695,7 +695,7 @@ function renderConnectionTab(parent, integration) {
     "span",
     "muted",
     oauth
-      ? `所有 ${integration.label} 凭据共用以下地址，每个凭据有独立的 Client ID 和权限`
+      ? `支持动态注册的客户端只需填入 MCP 地址，再登录授权`
       : "所有 API Key 共用以下地址，每个 Key 有独立的权限",
   );
   const toggle = button(
@@ -718,7 +718,7 @@ function renderConnectionTab(parent, integration) {
     row(
       "认证方式",
       oauth
-        ? `OAuth 2.0 授权码 + PKCE，Scope ${state.data.scope}`
+        ? `OAuth 2.1 · PKCE S256，Scope ${state.data.scope}`
         : "Bearer API Key（请求头 Authorization: Bearer <Key>）",
     ),
   );
@@ -866,7 +866,7 @@ function renderCredentialSettings(parent, credential) {
   if (oauth) {
     body.append(
       valueRow("Client ID", credential.clientId, true),
-      row(
+      credential.hasSecret === false ? row("认证方式", "公共客户端 · PKCE S256") : row(
         "Client Secret",
         "现有 Secret 不可查看，轮换后旧 Secret 立即失效",
         button("轮换 Secret", "secondary", () =>

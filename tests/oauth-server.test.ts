@@ -108,8 +108,8 @@ function authorizeUrl(overrides: Record<string, string> = {}, challenge = pkce()
 
 type App = Awaited<ReturnType<typeof createFixture>>["app"];
 
-async function authorize(app: App, challenge: string, fields: Record<string, string> = {}) {
-  const page = await app.inject({ method: "GET", url: authorizeUrl({}, challenge) });
+async function authorize(app: App, challenge: string, fields: Record<string, string> = {}, clientId = CLIENT_ID) {
+  const page = await app.inject({ method: "GET", url: authorizeUrl({client_id:clientId}, challenge) });
   expect(page.statusCode).toBe(200);
   const request = /name="request" value="([^"]+)"/.exec(page.body)?.[1];
   if (!request) throw new Error("Missing authorize request");
@@ -162,13 +162,14 @@ describe("embedded OAuth authorization server", () => {
         token_endpoint: `${ISSUER}/protocol/openid-connect/token`,
         jwks_uri: `${ISSUER}/protocol/openid-connect/certs`,
         code_challenge_methods_supported: ["S256"],
-        token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post"],
+        registration_endpoint: ISSUER + "/register",
+        token_endpoint_auth_methods_supported: ["none", "client_secret_post", "client_secret_basic"],
       });
     }
     const certs = await app.inject({ method: "GET", url: "/oauth/realms/weknora/protocol/openid-connect/certs" });
     expect(certs.json().keys).toHaveLength(1);
     expect(certs.json().keys[0]).not.toHaveProperty("d");
-    expect((await stat(keyFile)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect((await stat(keyFile)).mode & 0o777).toBe(0o600);
     await app.close();
   });
 
@@ -400,4 +401,29 @@ describe("embedded OAuth authorization server", () => {
     expect(second.kid).toBe(first.kid);
     expect(second.publicJwk).toEqual(first.publicJwk);
   });
+});
+
+it("registers a public client and only grants access after interactive S256 approval", async () => {
+  const {app,gatewayVerify}=await createFixture();
+  try {
+    const register=(uri:string)=>app.inject({method:"POST",url:"/oauth/realms/weknora/register",
+      payload:{client_name:"Web client",redirect_uris:[uri],token_endpoint_auth_method:"none"}});
+    expect((await register("http://example.org/callback")).statusCode).toBe(400);
+    const registration=await register(CALLBACK);
+    expect(registration.statusCode).toBe(201);
+    const {client_id,client_secret}=registration.json();
+    expect(client_secret).toBeUndefined();
+    const {verifier,challenge}=pkce();
+    const bad=await app.inject({method:"GET",url:authorizeUrl({client_id,redirect_uri:"https://example.org/other"},challenge)});
+    expect(bad.statusCode).toBe(400);
+    const granted=await authorize(app,challenge,{},client_id);
+    expect(granted.statusCode).toBe(302);
+    const code=new URL(String(granted.headers.location)).searchParams.get("code")!;
+    const redeem=()=>app.inject({method:"POST",url:TOKEN_PATH,headers:FORM,
+      payload:new URLSearchParams({grant_type:"authorization_code",client_id,redirect_uri:CALLBACK,code,code_verifier:verifier}).toString()});
+    const token=await redeem();
+    expect(token.statusCode).toBe(200);
+    expect(await gatewayVerify(token.json().access_token)).toMatchObject({clientId:client_id});
+    expect((await redeem()).statusCode).toBe(400);
+  } finally {await app.close()}
 });

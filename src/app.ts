@@ -95,7 +95,17 @@ export function buildApp(options: BuildAppOptions) {
     "/.well-known/oauth-protected-resource",
     resourceMetadataPath,
   ]) {
-    app.get(path, async (_request, reply) => reply.send(metadata));
+    app.options(path, async (_request, reply) =>
+      reply
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        .header("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
+        .code(204)
+        .send(),
+    );
+    app.get(path, async (_request, reply) =>
+      reply.header("Access-Control-Allow-Origin", "*").send(metadata),
+    );
   }
 
   app.get("/healthz", async () => ({ status: "ok" }));

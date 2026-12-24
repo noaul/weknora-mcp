@@ -6,6 +6,18 @@ ChatGPT、Claude 与 Gemini 网页版通过同一个远程 `/mcp` 入口连接�
 
 > 本项目是独立 sidecar，不修改 WeKnora 官方前端、后端或镜像，也不是腾讯官方项目。底层 MCP 工具来自 [Tencent/WeKnora](https://github.com/Tencent/WeKnora) 发布的 `tencent-weknora-mcp`。
 
+## 浏览器登录
+
+在支持 OAuth 动态注册的客户端中添加 `https://mcp.example.com/mcp`，选择 OAuth，留空可选的客户端 ID 和密钥。登录网关后先核对回调域名，再确认授权。首次授权后可以在 `/mcp-console/` 查看凭据、调整知识库和工具权限，或撤销会话。
+
+- 客户端通过 `/.well-known/oauth-protected-resource/mcp` 获取授权服务器地址，并从发现文档读取 `registration_endpoint`。公共客户端使用 `none` 与 PKCE S256，保留预先配置的密钥方式。
+- 未批准的注册仅在内存中暂存 30 分钟，进程重启后需要重新连接。新授权默认仅含 `knowledge.read` 和指定的知识库。不要将上游租户令牌填入客户端。
+- 修改反向代理配置后要同时验证发现文档、授权、注册与令牌路径。实例的地址、发行者和回调地址必须匹配实际部署。
+
+![浅色管理台](docs/screenshots/console-light.png)
+
+[深色管理台](docs/screenshots/console-dark.png)
+
 ## 项目定位
 
 官方 `tencent-weknora-mcp` 负责把 WeKnora REST API 转换为 MCP 工具。本项目部署在它前面，补充适合网页端 AI 客户端长期使用的认证和授权能力：
@@ -207,7 +219,7 @@ tests/      单元测试、集成测试和部署断言
 
 - **[weknora-mcp](https://github.com/noaul/weknora-mcp)**（本仓库）— WeKnora 知识库 MCP 网关
 - **[wps-mcp](https://github.com/noaul/wps-mcp)** — 个人 WPS / 金山文档远程 MCP 网关
-- **[cloud-mail-mcp](https://github.com/noaul/cloud-mail-mcp)** — Cloudflare Workers 邮箱 MCP + REST API 网关
+- **[Mail Hub MCP](https://github.com/noaul/cloud-mail-mcp)** — Cloudflare Workers 邮箱 MCP + REST API 网关
 
 ## License
 

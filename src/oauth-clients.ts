@@ -4,7 +4,8 @@ import { dirname } from "node:path";
 
 import { z } from "zod";
 
-export type OAuthProvider = "ChatGPT" | "Claude" | "Gemini";
+export type OAuthProvider = "ChatGPT" | "Claude" | "Gemini" | "OAuth";
+export type ClientAuthMethod = "none" | "client_secret";
 
 export interface ManagedOAuthClientDefinition {
   label: string;
@@ -20,6 +21,9 @@ export interface OAuthClientState {
   enabled: boolean;
   redirectUri: string;
   sessionCount: number;
+  hasSecret?: boolean;
+  tokenEndpointAuthMethod?: ClientAuthMethod;
+  dynamic?: boolean;
 }
 
 export interface OAuthEndpoints {
@@ -50,6 +54,10 @@ export const OAUTH_PROVIDERS: Record<
     // Configure the exact callback from the application rather than guessing a Google URL.
     defaultRedirectUri: "",
   },
+  OAuth: {
+    clientIdPrefix: "oauth-weknora",
+    defaultRedirectUri: "",
+  },
 };
 
 export const MCP_OAUTH_SCOPE = "weknora:mcp";
@@ -60,7 +68,7 @@ export const MANAGED_OAUTH_CLIENTS: ManagedOAuthClientDefinition[] = [
   { label: "Claude WeKnora", provider: "Claude", clientId: "claude-weknora-read" },
 ];
 
-/** OAuth paths below the issuer; identical to the former Keycloak realm. */
+/** OAuth paths below the issuer; identical to the former Keycloak realm, plus RFC 7591 /register. */
 export function oauthEndpoints(issuer: string) {
   const base = issuer.replace(/\/$/, "");
   return {
@@ -69,6 +77,7 @@ export function oauthEndpoints(issuer: string) {
     tokenEndpoint: `${base}/protocol/openid-connect/token`,
     jwksUri: `${base}/protocol/openid-connect/certs`,
     revocationEndpoint: `${base}/protocol/openid-connect/revoke`,
+    registrationEndpoint: `${base}/register`,
   };
 }
 
@@ -79,7 +88,12 @@ export class OAuthClientError extends Error {
   }
 }
 
-export function validateRedirectUri(value: string): string {
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+export function validateOAuthRedirectUri(
+  value: string,
+  options: { allowLoopback?: boolean } = {},
+): string {
   if (value.length > 2_048 || value.includes("*")) {
     throw new OAuthClientError("OAuth redirect URI must be exact and contain no wildcard");
   }
@@ -89,8 +103,12 @@ export function validateRedirectUri(value: string): string {
   } catch {
     throw new OAuthClientError("OAuth redirect URI is invalid");
   }
+  const allowHttpLoopback =
+    Boolean(options.allowLoopback) &&
+    url.protocol === "http:" &&
+    LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
   if (
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" && !allowHttpLoopback) ||
     url.username ||
     url.password ||
     url.hash
@@ -100,16 +118,73 @@ export function validateRedirectUri(value: string): string {
   return url.toString();
 }
 
+export function validateRedirectUri(value: string): string {
+  return validateOAuthRedirectUri(value, { allowLoopback: false });
+}
+
+function hostMatches(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+/** Classifies a dynamically registered OAuth client by callback domain, never the untrusted client name. */
+export function detectOAuthProvider(options: {
+  redirectUris: string[];
+  clientName?: string;
+}): OAuthProvider {
+  for (const uri of options.redirectUris) {
+    let host = "";
+    try {
+      host = new URL(uri).hostname.toLowerCase();
+    } catch {
+      continue;
+    }
+    if (hostMatches(host, "chatgpt.com") || hostMatches(host, "openai.com")) {
+      return "ChatGPT";
+    }
+    if (
+      hostMatches(host, "claude.ai") ||
+      hostMatches(host, "claude.com") ||
+      hostMatches(host, "anthropic.com")
+    ) {
+      return "Claude";
+    }
+    if (hostMatches(host, "gemini.google.com") || hostMatches(host, "google.com")) {
+      return "Gemini";
+    }
+  }
+  return "OAuth";
+}
+
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 
-const clientRecordSchema = z.strictObject({
-  clientId: z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/),
-  label: z.string().max(200),
-  secretSha256: sha256Hex,
-  enabled: z.boolean(),
-  redirectUris: z.array(z.string().url()).max(20),
-  createdAt: z.string().datetime(),
-});
+export const clientRecordSchema = z
+  .strictObject({
+    clientId: z.string().regex(/^[A-Za-z0-9._:-]{1,200}$/),
+    label: z.string().max(200),
+    secretSha256: sha256Hex.optional(),
+    tokenEndpointAuthMethod: z.enum(["none", "client_secret"]).optional(),
+    dynamic: z.boolean().optional(),
+    enabled: z.boolean(),
+    redirectUris: z.array(z.string().url()).max(20),
+    createdAt: z.string().datetime(),
+  })
+  .superRefine((record, context) => {
+    const authMethod = record.tokenEndpointAuthMethod ?? "client_secret";
+    if (authMethod === "client_secret" && !record.secretSha256) {
+      context.addIssue({
+        code: "custom",
+        path: ["secretSha256"],
+        message: "Confidential OAuth client requires secretSha256",
+      });
+    }
+    if (authMethod === "none" && record.secretSha256 !== undefined) {
+      context.addIssue({
+        code: "custom",
+        path: ["secretSha256"],
+        message: "Public OAuth client must not define secretSha256",
+      });
+    }
+  });
 
 /** One authorization: a refresh token and the access tokens derived from it. */
 const grantRecordSchema = z.strictObject({
@@ -132,13 +207,19 @@ type StoreFile = z.infer<typeof storeFileSchema>;
 export type OAuthClientRecord = z.infer<typeof clientRecordSchema>;
 export type OAuthGrantRecord = z.infer<typeof grantRecordSchema>;
 
+export function isPublicOAuthClient(
+  client: Pick<OAuthClientRecord, "tokenEndpointAuthMethod" | "secretSha256">,
+): boolean {
+  return client.tokenEndpointAuthMethod === "none" || !client.secretSha256;
+}
+
 export const REFRESH_TOKEN_PREFIX = "wkrt_";
 /** A refresh token unused for this long expires. */
 export const REFRESH_IDLE_MS = 30 * 24 * 60 * 60_000;
 /** A grant expires this long after its authorization regardless of use. */
 export const REFRESH_MAX_MS = 180 * 24 * 60 * 60_000;
 const MAX_GRANTS_PER_CLIENT = 50;
-const MAX_CLIENTS = 100;
+const MAX_CLIENTS = 200;
 
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -150,6 +231,14 @@ function sameHash(storedHex: string, presented: string): boolean {
 
 function newSecret(): string {
   return randomBytes(32).toString("base64url");
+}
+
+export function generateClientSecret(): string {
+  return newSecret();
+}
+
+export function hashClientSecret(secret: string): string {
+  return sha256(secret);
 }
 
 /**
@@ -190,13 +279,28 @@ export class FileOAuthClientStore {
     return (await this.load()).clients.find((client) => client.clientId === clientId);
   }
 
-  /** Returns the enabled client whose secret matches, or undefined. */
+  /** Returns the enabled confidential client whose secret matches, or undefined. */
   async authenticateClient(
     clientId: string,
     secret: string,
   ): Promise<OAuthClientRecord | undefined> {
     const client = await this.getClient(clientId);
-    if (!client || !sameHash(client.secretSha256, secret) || !client.enabled) return undefined;
+    if (
+      !client ||
+      !client.enabled ||
+      isPublicOAuthClient(client) ||
+      !client.secretSha256 ||
+      !sameHash(client.secretSha256, secret)
+    ) {
+      return undefined;
+    }
+    return client;
+  }
+
+  /** Returns the enabled public PKCE client (token_endpoint_auth_method = "none"), or undefined. */
+  async authenticatePublicClient(clientId: string): Promise<OAuthClientRecord | undefined> {
+    const client = await this.getClient(clientId);
+    if (!client || !client.enabled || !isPublicOAuthClient(client)) return undefined;
     return client;
   }
 
@@ -205,6 +309,7 @@ export class FileOAuthClientStore {
     clientId: string;
     label: string;
     redirectUri: string;
+    allowLoopback?: boolean;
   }): Promise<{ state: OAuthClientState; secret: string }> {
     const secret = newSecret();
     const record = clientRecordSchema.parse({
@@ -212,7 +317,9 @@ export class FileOAuthClientStore {
       label: options.label,
       secretSha256: sha256(secret),
       enabled: true,
-      redirectUris: [validateRedirectUri(options.redirectUri)],
+      redirectUris: [
+        validateOAuthRedirectUri(options.redirectUri, { allowLoopback: options.allowLoopback }),
+      ],
       createdAt: new Date(this.now()).toISOString(),
     });
     let state: OAuthClientState | undefined;
@@ -225,6 +332,31 @@ export class FileOAuthClientStore {
       state = this.toState(record, data);
     });
     return { state: state!, secret };
+  }
+
+  /** Persists an approved RFC 7591 dynamically registered client (public or confidential). */
+  async registerDynamicClient(candidate: OAuthClientRecord): Promise<OAuthClientRecord> {
+    const record = clientRecordSchema.parse({
+      ...candidate,
+      dynamic: true,
+      redirectUris: candidate.redirectUris.map((uri) =>
+        validateOAuthRedirectUri(uri, { allowLoopback: true }),
+      ),
+    });
+    let stored: OAuthClientRecord | undefined;
+    await this.update((data) => {
+      const existing = data.clients.find(({ clientId }) => clientId === record.clientId);
+      if (existing) {
+        stored = existing;
+        return;
+      }
+      if (data.clients.length >= MAX_CLIENTS) {
+        throw new OAuthClientError("Too many OAuth clients");
+      }
+      data.clients.push(record);
+      stored = record;
+    });
+    return stored!;
   }
 
   /** Adds or replaces a client with a known secret (used by the Keycloak import). */
@@ -268,7 +400,9 @@ export class FileOAuthClientStore {
       throw new OAuthClientError("OAuth client update is empty");
     }
     const redirectUri =
-      update.redirectUri === undefined ? undefined : validateRedirectUri(update.redirectUri);
+      update.redirectUri === undefined
+        ? undefined
+        : validateOAuthRedirectUri(update.redirectUri, { allowLoopback: true });
     let state: OAuthClientState | undefined;
     await this.update((data) => {
       const client = this.find(data, clientId);
@@ -284,7 +418,11 @@ export class FileOAuthClientStore {
   ): Promise<{ secret: string; oldSecretInvalidated: boolean }> {
     const secret = newSecret();
     await this.update((data) => {
-      this.find(data, clientId).secretSha256 = sha256(secret);
+      const client = this.find(data, clientId);
+      if (isPublicOAuthClient(client)) {
+        throw new OAuthClientError(`Public OAuth client ${clientId} does not use a client secret`);
+      }
+      client.secretSha256 = sha256(secret);
     });
     return { secret, oldSecretInvalidated: true };
   }
@@ -333,7 +471,7 @@ export class FileOAuthClientStore {
 
   /**
    * Returns the live grant of the refresh token and extends its idle lifetime.
-   * The refresh token itself stays valid; the clients are confidential.
+   * The refresh token itself stays valid while the grant is active.
    */
   async useRefreshToken(
     clientId: string,
@@ -393,6 +531,7 @@ export class FileOAuthClientStore {
   }
 
   private toState(client: OAuthClientRecord, data: StoreFile): OAuthClientState {
+    const publicClient = isPublicOAuthClient(client);
     return {
       clientId: client.clientId,
       exists: true,
@@ -401,6 +540,8 @@ export class FileOAuthClientStore {
       sessionCount: data.grants.filter(
         (grant) => grant.clientId === client.clientId && this.grantLive(grant),
       ).length,
+      ...(publicClient ? { hasSecret: false, tokenEndpointAuthMethod: "none" as const } : {}),
+      ...(client.dynamic ? { dynamic: true } : {}),
     };
   }
 

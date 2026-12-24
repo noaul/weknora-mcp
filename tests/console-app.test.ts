@@ -359,6 +359,7 @@ describe("MCP console HTTP app", () => {
         },
         { id: "claude", kind: "oauth", credentials: [{ clientId: "claude-weknora-read" }] },
         { id: "gemini", label: "Gemini", kind: "oauth", defaultRedirectUri: "", credentials: [] },
+        { id: "other", kind: "oauth", credentials: [] },
         { id: "apikey", kind: "token", credentials: [] },
       ],
     });

@@ -1,7 +1,7 @@
 /* Login and OAuth authorization pages — unified design system (Light + Dark). */
 
 :root {
-  --bg-canvas: #f5f6f8;
+  --bg-canvas: #f0f4fa;
   --bg-surface: #ffffff;
   --bg-subtle: #f8f9fb;
   --bg-hover: #f1f4f9;
@@ -11,10 +11,10 @@
   --text-primary: #111827;
   --text-secondary: #475467;
   --text-muted: #667085;
-  --accent: #0f766e;
-  --accent-hover: #115e59;
-  --accent-soft: #f0fdfa;
-  --accent-border: #99f6e4;
+  --accent: #1677ff;
+  --accent-hover: #0958d9;
+  --accent-soft: #eaf3ff;
+  --accent-border: #91caff;
   --danger: #b42318;
   --danger-soft: #fef3f2;
   --danger-border: #fecdca;
@@ -26,7 +26,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg-canvas: #0b0e14;
+    --bg-canvas: #0b0b0e;
     --bg-surface: #121620;
     --bg-subtle: #161b26;
     --bg-hover: #1b2230;
@@ -36,9 +36,9 @@
     --text-primary: #f1f5f9;
     --text-secondary: #9aa6b8;
     --text-muted: #6f7c91;
-    --accent: #0d9488;
-    --accent-hover: #0f766e;
-    --accent-soft: rgba(20, 184, 166, 0.14);
+    --accent: #1668dc;
+    --accent-hover: #1677ff;
+    --accent-soft: rgba(22, 119, 255, 0.14);
     --accent-border: rgba(45, 212, 191, 0.3);
     --danger: #f87171;
     --danger-soft: rgba(239, 68, 68, 0.14);
@@ -233,3 +233,13 @@ button.secondary:hover {
   color: var(--text-muted);
   text-align: center;
 }
+
+body {
+  background: radial-gradient(ellipse at 0 0,rgba(22,119,255,.20),transparent 50%),
+    radial-gradient(ellipse at 100% 100%,rgba(145,103,255,.13),transparent 55%),
+    radial-gradient(ellipse at 95% 0,rgba(38,190,177,.14),transparent 42%),var(--bg-canvas);
+  background-attachment: fixed;
+}
+.card { border-radius: 16px; }
+.card {border-radius:20px;box-shadow:0 16px 58px #162d631a;}
+button[type=submit] {border-radius:11px;}
