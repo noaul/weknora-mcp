@@ -14,9 +14,19 @@ ChatGPT、Claude 与 Gemini 网页版通过同一个远程 `/mcp` 入口连接�
 - 未批准的注册仅在内存中暂存 30 分钟，进程重启后需要重新连接。新授权默认仅含 `knowledge.read` 和指定的知识库。不要将上游租户令牌填入客户端。
 - 修改反向代理配置后要同时验证发现文档、授权、注册与令牌路径。实例的地址、发行者和回调地址必须匹配实际部署。
 
-![浅色管理台](docs/screenshots/console-light.png)
+## 管理台界面预览（DaMail 统一视觉风格）
 
-[深色管理台](docs/screenshots/console-dark.png)
+采用与 **[Mail Hub MCP](https://github.com/noaul/cloud-mail-mcp)** 一致的 **DaMail** 悬浮毛玻璃圆角侧栏、圆角内容画布、8 种预设主题色（拂晓蓝、靛蓝、酱紫、品红、日暮橙、极光绿、明青、石板灰）、毛玻璃开关及浅色/深色主题切换：
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/console-dark.png">
+  <img alt="WeKnora MCP 管理台仪表盘预览" src="docs/screenshots/console-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/clients-dark.png">
+  <img alt="WeKnora MCP 客户端授权管理预览" src="docs/screenshots/clients-light.png">
+</picture>
 
 ## 项目定位
 
@@ -208,18 +218,19 @@ tests/      单元测试、集成测试和部署断言
 ## 已知限制
 
 - 当前部署资产以 systemd 和 OpenResty 为主要参考实现
-- 内置授权服务器只支持单一管理员资源所有者，不提供多用户、SSO 或动态客户端注册
+- 内置授权服务器针对单一管理员资源所有者设计，支持 OAuth 2.1 动态客户端注册（DCR + PKCE S256）与预建客户端，不提供多用户或第三方企业 SSO
 - API Key 和 Tenant 成员管理不属于当前官方 MCP 工具集，因此控制台不提供对应操作
 - `create_knowledge_from_file` 使用服务器本地路径，网页客户端不能直接上传任意本机文件路径
 - 全权限模式不会替代客户端自身对危险操作的确认机制
 
 ## 相关项目
 
-本项目是 **[MCP Suite](https://github.com/noaul/mcp-suite)** 自托管远程 MCP 网关合集的一部分：
+本项目是 **[MCP Suite](https://github.com/noaul/mcp-suite)** 自托管远程 MCP 网关合集的一部分（四套网关统一采用 Mail Hub MCP / DaMail 管理界面风格与 OAuth 2.1 免密直连体系）：
 
+- **[Mail Hub MCP](https://github.com/noaul/cloud-mail-mcp)** — Cloudflare Workers 统一邮箱 MCP + REST API 网关（自建邮箱 + 国内/海外 DaMail）
 - **[weknora-mcp](https://github.com/noaul/weknora-mcp)**（本仓库）— WeKnora 知识库 MCP 网关
 - **[wps-mcp](https://github.com/noaul/wps-mcp)** — 个人 WPS / 金山文档远程 MCP 网关
-- **[Mail Hub MCP](https://github.com/noaul/cloud-mail-mcp)** — Cloudflare Workers 邮箱 MCP + REST API 网关
+- **[imgbed-mcp](https://github.com/noaul/imgbed-mcp)** — CloudFlare-ImgBed 图床远程 MCP 网关
 
 ## License
 

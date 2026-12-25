@@ -1,7 +1,9 @@
-import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { z } from "zod";
+
+import { atomicRename } from "./atomic-rename.js";
 
 const knowledgeBaseChoiceSchema = z.strictObject({
   id: z.string().uuid(),
@@ -148,7 +150,7 @@ export class FileKnowledgePolicyStore implements KnowledgePolicyProvider {
       encoding: "utf8",
       mode: 0o640,
     });
-    await rename(temporaryFile, this.policyFile);
+    await atomicRename(temporaryFile, this.policyFile);
     await this.appendAuditRecord({
       timestamp,
       action: "knowledge_policy.updated",

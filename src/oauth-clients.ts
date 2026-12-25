@@ -1,8 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { z } from "zod";
+
+import { atomicRename } from "./atomic-rename.js";
 
 export type OAuthProvider = "ChatGPT" | "Claude" | "Gemini" | "OAuth";
 export type ClientAuthMethod = "none" | "client_secret";
@@ -571,7 +573,7 @@ export class FileOAuthClientStore {
         encoding: "utf8",
         mode: 0o640,
       });
-      await rename(temporaryFile, this.file);
+      await atomicRename(temporaryFile, this.file);
     });
     this.writeTail = pending.then(
       () => undefined,

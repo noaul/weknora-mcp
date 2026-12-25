@@ -1,8 +1,10 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { z } from "zod";
+
+import { atomicRename } from "./atomic-rename.js";
 
 import { AuthenticationError, type AuthenticatedPrincipal } from "./auth.js";
 
@@ -246,7 +248,7 @@ export class FileStaticTokenStore {
         encoding: "utf8",
         mode: 0o640,
       });
-      await rename(temporaryFile, this.file);
+      await atomicRename(temporaryFile, this.file);
     });
     this.writeTail = pending.then(
       () => undefined,

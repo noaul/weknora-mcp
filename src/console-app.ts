@@ -437,7 +437,9 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
             [
               {
                 ...baseAccess,
-                capabilities: ["knowledge.read"],
+                capabilities: client.grantedCapabilities?.length
+                  ? client.grantedCapabilities
+                  : ["knowledge.read"],
               },
             ],
             actor,
@@ -836,6 +838,23 @@ export function buildConsoleApp(options: BuildConsoleAppOptions) {
       label: client.label,
     });
     return { deleted: true };
+  });
+
+  app.post("/mcp-console/api/test", async (request, reply) => {
+    if (!(await requireCsrfSession(request, reply))) return;
+    const started = performance.now();
+    const [services, knowledgeBases] = await Promise.all([
+      options.checkServices(),
+      options.weknora.listKnowledgeBases().catch(() => []),
+    ]);
+    const ok = Object.values(services).every((s) => s === "healthy");
+    return {
+      ok,
+      durationMs: Math.max(1, Math.round(performance.now() - started)),
+      mcpUrl,
+      services,
+      knowledgeBaseCount: knowledgeBases.length,
+    };
   });
 
   app.post("/mcp-console/logout", async (request, reply) => {

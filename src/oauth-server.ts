@@ -1,10 +1,12 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { exportJWK, generateKeyPair, importJWK, SignJWT, type JWK, type CryptoKey } from "jose";
 import { z } from "zod";
+
+import { atomicRename } from "./atomic-rename.js";
 
 import type { FileAdminUserStore, LoginThrottle } from "./admin-users.js";
 import type { KnowledgePolicyActor } from "./knowledge-policy.js";
@@ -69,7 +71,7 @@ export async function loadOrCreateSigningKey(file: string): Promise<SigningKey> 
     };
     await mkdir(dirname(file), { recursive: true, mode: 0o750 });
     await writeFile(`${file}.tmp`, `${JSON.stringify(stored)}\n`, { mode: 0o600 });
-    await rename(`${file}.tmp`, file);
+    await atomicRename(`${file}.tmp`, file);
   }
   return {
     kid: stored.kid,
@@ -110,6 +112,9 @@ export interface AuthorizedDynamicClientInfo {
   provider: OAuthProvider;
   redirectUris: string[];
   tokenEndpointAuthMethod: ClientAuthMethod;
+  grantedCapabilities?: Array<
+    "knowledge.read" | "conversation.use" | "knowledge.write" | "agents.read"
+  >;
 }
 
 export interface OAuthServerOptions {
@@ -150,6 +155,9 @@ const authorizeFormSchema = z.object({
   decision: z.enum(["allow", "deny"]).default("allow"),
   username: z.string().max(100).default(""),
   password: z.string().max(256).default(""),
+  cap_conversation_use: z.string().optional(),
+  cap_knowledge_write: z.string().optional(),
+  cap_agents_read: z.string().optional(),
 });
 
 function grantedScope(requested: string | undefined): string {
@@ -494,9 +502,15 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     reply: FastifyReply,
     request: AuthorizationRequest,
     client: OAuthClientRecord,
-    extra: { username?: string; error?: string; status?: number } = {},
+    extra: { username?: string; error?: string; status?: number; isDynamic?: boolean } = {},
   ) {
     const label = (await options.clientLabel?.(client.clientId)) || client.label || client.clientId;
+    const targetUrl = new URL(request.redirectUri);
+    const isLoopback =
+      targetUrl.protocol === "http:" &&
+      (targetUrl.hostname === "127.0.0.1" ||
+        targetUrl.hostname === "localhost" ||
+        targetUrl.hostname === "[::1]");
     return reply
       .code(extra.status ?? 200)
       .header("Content-Security-Policy", formCsp(request.redirectUri))
@@ -509,7 +523,10 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
           action: endpoints.authorizationEndpoint,
           request: signRequest(request),
           clientLabel: label,
-          redirectHost: new URL(request.redirectUri).host,
+          redirectHost: targetUrl.host,
+          redirectUri: request.redirectUri,
+          isLoopback,
+          isDynamic: extra.isDynamic ?? Boolean(client.dynamic),
           username: extra.username,
           error: extra.error,
         }),
@@ -567,6 +584,7 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
         issuedAt: now(),
       },
       client,
+      { isDynamic: Boolean(resolved?.pending) },
     );
   });
 
@@ -626,6 +644,13 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
     options.throttle.reset(ip);
 
     if (resolved?.pending) {
+      const grantedCapabilities: AuthorizedDynamicClientInfo["grantedCapabilities"] = [
+        "knowledge.read",
+      ];
+      if (form.data.cap_conversation_use) grantedCapabilities.push("conversation.use");
+      if (form.data.cap_knowledge_write) grantedCapabilities.push("knowledge.write");
+      if (form.data.cap_agents_read) grantedCapabilities.push("agents.read");
+
       client = await options.clients.registerDynamicClient(resolved.pending.record);
       pendingClients.delete(client.clientId);
       await options.onClientAuthorized?.(
@@ -635,6 +660,7 @@ export function registerOAuthServer(app: FastifyInstance, options: OAuthServerOp
           provider: resolved.pending.provider,
           redirectUris: client.redirectUris,
           tokenEndpointAuthMethod: isPublicOAuthClient(client) ? "none" : "client_secret",
+          grantedCapabilities,
         },
         { subject: identity.subject, username: identity.username },
       );

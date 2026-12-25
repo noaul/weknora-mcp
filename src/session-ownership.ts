@@ -1,7 +1,9 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { z } from "zod";
+
+import { atomicRename } from "./atomic-rename.js";
 
 /**
  * WeKnora sessions are not bound to a knowledge base (since v0.8), so the
@@ -104,7 +106,7 @@ export class FileSessionOwnershipStore implements SessionOwnershipStore {
         encoding: "utf8",
         mode: 0o640,
       });
-      await rename(temporaryFile, this.file);
+      await atomicRename(temporaryFile, this.file);
     });
     this.writeTail = pending.then(
       () => undefined,

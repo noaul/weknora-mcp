@@ -1,7 +1,9 @@
-import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { z } from "zod";
+
+import { atomicRename } from "./atomic-rename.js";
 
 import {
   parseKnowledgePolicy,
@@ -394,7 +396,7 @@ export class FileMcpAccessPolicyStore implements McpAccessPolicyProvider {
         encoding: "utf8",
         mode: 0o640,
       });
-      await rename(temporaryFile, this.policyFile);
+      await atomicRename(temporaryFile, this.policyFile);
       await this.appendAuditRecord({ timestamp, action: audit.action, actor, details: audit.details });
       return policy;
     });

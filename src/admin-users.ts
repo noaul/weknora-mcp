@@ -1,9 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { argon2id, argon2Verify } from "hash-wasm";
 import { z } from "zod";
+
+import { atomicRename } from "./atomic-rename.js";
 
 import type { ConsoleIdentity } from "./console-auth.js";
 
@@ -174,7 +176,7 @@ export class FileAdminUserStore {
         encoding: "utf8",
         mode: 0o600,
       });
-      await rename(temporaryFile, this.file);
+      await atomicRename(temporaryFile, this.file);
     });
     this.writeTail = pending.then(
       () => undefined,
