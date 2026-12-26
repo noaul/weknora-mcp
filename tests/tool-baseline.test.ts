@@ -156,7 +156,7 @@ describe("tool baseline selection", () => {
     ]);
   });
 
-  it("matches the committed baseline fixture against itself", async () => {
+  it("matches the committed baseline fixture against itself and its legacy schemas", async () => {
     const fixture = JSON.parse(
       await readFile("fixtures/upstream-admin-tools-baseline.json", "utf8"),
     ) as ToolBaseline;
@@ -168,5 +168,14 @@ describe("tool baseline selection", () => {
 
     expect(selection.errors).toEqual([]);
     expect(() => assertReviewedToolCatalog(selection.tools)).not.toThrow();
+
+    const legacyLive = fixture.tools
+      .filter(({ optional }) => !optional)
+      .map(({ name, inputSchema, legacyInputSchemas }) => ({
+        name,
+        inputSchema: (legacyInputSchemas?.at(-1) ?? inputSchema) as Tool["inputSchema"],
+      }));
+    const legacySelection = selectBaselineTools(fixture, legacyLive);
+    expect(legacySelection.errors).toEqual([]);
   });
 });

@@ -99,7 +99,19 @@ const reviewedTools: Tool[] = [
     { kb_id: { type: "string" }, slug: { type: "string" } },
     ["kb_id", "slug"],
   ),
-  tool("wiki_index_view", { kb_id: { type: "string" } }, ["kb_id"]),
+  tool("wiki_index_view", { kb_id: { type: "string" }, page_type: { type: "string" }, cursor: { type: "string" } }, ["kb_id"]),
+  tool(
+    "wiki_graph",
+    {
+      kb_id: { type: "string" },
+      mode: { type: "string" },
+      center: { type: "string" },
+      depth: { type: "integer" },
+      limit: { type: "integer" },
+      page_types: { type: "string" },
+    },
+    ["kb_id"],
+  ),
 ];
 
 async function connect(options: {
@@ -186,6 +198,31 @@ describe("unified MCP gateway", () => {
     expect(callTool).toHaveBeenCalledWith({
       name: "hybrid_search",
       arguments: { kb_id: KB_A, query: "GH3539" },
+    });
+  });
+
+  it("injects default kb_id and forwards arguments for wiki_graph and wiki_index_view", async () => {
+    const callTool = vi.fn(async () => ({
+      content: [{ type: "text" as const, text: "result" }],
+    }));
+    const { client } = await connect({ upstream: { callTool } });
+
+    await client.callTool({
+      name: "wiki_graph",
+      arguments: { mode: "overview", limit: 100 },
+    });
+    await client.callTool({
+      name: "wiki_index_view",
+      arguments: { page_type: "entity", cursor: "abc" },
+    });
+
+    expect(callTool).toHaveBeenNthCalledWith(1, {
+      name: "wiki_graph",
+      arguments: { kb_id: KB_A, mode: "overview", limit: 100 },
+    });
+    expect(callTool).toHaveBeenNthCalledWith(2, {
+      name: "wiki_index_view",
+      arguments: { kb_id: KB_A, page_type: "entity", cursor: "abc" },
     });
   });
 
@@ -411,6 +448,47 @@ describe("unified MCP gateway", () => {
         "create_session",
         "get_session",
       ]);
+    });
+
+    it("allows creating a session without kb_id and still rejects disallowed kb_id", async () => {
+      const sessions = new MemorySessionOwnershipStore();
+      const callTool = upstreamWithSession("kb-free-session");
+      const { client } = await connect({
+        client: talker,
+        tools: [
+          tool("create_session", { kb_id: { type: "string" }, title: { type: "string" } }),
+          ...conversationTools.slice(1),
+        ],
+        upstream: { callTool },
+        sessions,
+      });
+
+      const created = await client.callTool({
+        name: "create_session",
+        arguments: { title: "General chat" },
+      });
+      const createdNull = await client.callTool({
+        name: "create_session",
+        arguments: { kb_id: null, title: "Null KB chat" },
+      });
+      const disallowed = await client.callTool({
+        name: "create_session",
+        arguments: { kb_id: KB_C },
+      });
+
+      expect(created.isError).not.toBe(true);
+      expect(createdNull.isError).not.toBe(true);
+      expect(disallowed.isError).toBe(true);
+      expect(await sessions.owner("kb-free-session")).toBe(talker.clientId);
+      expect(callTool).toHaveBeenCalledTimes(2);
+      expect(callTool).toHaveBeenNthCalledWith(1, {
+        name: "create_session",
+        arguments: { title: "General chat" },
+      });
+      expect(callTool).toHaveBeenNthCalledWith(2, {
+        name: "create_session",
+        arguments: { kb_id: null, title: "Null KB chat" },
+      });
     });
 
     it("lists only the sessions this client created", async () => {

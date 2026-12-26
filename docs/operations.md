@@ -142,10 +142,10 @@ changed input schema, or is not in the reviewed baseline, and logs one
 remain available. Review the warnings, then update the baseline and capability
 catalog together.
 
-The baseline describes the `mcp-server` source of Tencent/WeKnora v0.8.2. It
-also accepts the older schemas published as `tencent-weknora-mcp` 1.1.1 on
-PyPI, so the gateway works with either upstream. `update_knowledge_from_text`
-exists only in the newer source.
+The baseline describes the `mcp-server` source of Tencent/WeKnora v0.9.3. It
+also accepts the older schemas from v0.8.2 and `tencent-weknora-mcp` 1.1.1 on
+PyPI, so the gateway works across upstream releases. `update_knowledge_from_text`
+and `wiki_graph` are optional because older releases do not expose them.
 
 ```bash
 journalctl -u weknora-mcp-access-gateway -b | grep 'baseline mismatch'

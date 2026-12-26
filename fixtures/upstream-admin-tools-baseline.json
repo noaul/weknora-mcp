@@ -2,7 +2,7 @@
   "server": {
     "name": "weknora-server",
     "version": "1.1.1",
-    "source": "Tencent/WeKnora v0.8.2 mcp-server"
+    "source": "Tencent/WeKnora v0.9.3 mcp-server"
   },
   "tools": [
     {
@@ -180,9 +180,16 @@
             "type": "string"
           },
           "enable_multimodel": {
-            "default": true,
-            "title": "Enable Multimodel",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Enable Multimodel"
           },
           "file_name": {
             "default": "",
@@ -198,6 +205,34 @@
         "type": "object"
       },
       "legacyInputSchemas": [
+        {
+          "properties": {
+            "kb_id": {
+              "title": "Kb Id",
+              "type": "string"
+            },
+            "file_path": {
+              "title": "File Path",
+              "type": "string"
+            },
+            "enable_multimodel": {
+              "default": true,
+              "title": "Enable Multimodel",
+              "type": "boolean"
+            },
+            "file_name": {
+              "default": "",
+              "title": "File Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kb_id",
+            "file_path"
+          ],
+          "title": "create_knowledge_from_fileArguments",
+          "type": "object"
+        },
         {
           "type": "object",
           "properties": {
@@ -226,7 +261,6 @@
     {
       "name": "create_knowledge_from_url",
       "inputSchema": {
-        "type": "object",
         "properties": {
           "kb_id": {
             "title": "Kb Id",
@@ -237,17 +271,50 @@
             "type": "string"
           },
           "enable_multimodel": {
-            "default": true,
-            "title": "Enable Multimodel",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Enable Multimodel"
           }
         },
         "required": [
           "kb_id",
           "url"
         ],
-        "title": "create_knowledge_from_urlArguments"
-      }
+        "title": "create_knowledge_from_urlArguments",
+        "type": "object"
+      },
+      "legacyInputSchemas": [
+        {
+          "type": "object",
+          "properties": {
+            "kb_id": {
+              "title": "Kb Id",
+              "type": "string"
+            },
+            "url": {
+              "title": "Url",
+              "type": "string"
+            },
+            "enable_multimodel": {
+              "default": true,
+              "title": "Enable Multimodel",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kb_id",
+            "url"
+          ],
+          "title": "create_knowledge_from_urlArguments"
+        }
+      ]
     },
     {
       "name": "create_knowledge_from_text",
@@ -500,11 +567,18 @@
     {
       "name": "create_session",
       "inputSchema": {
-        "type": "object",
         "properties": {
           "kb_id": {
-            "title": "Kb Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Kb Id"
           },
           "max_rounds": {
             "default": 5,
@@ -537,11 +611,54 @@
             "type": "string"
           }
         },
-        "required": [
-          "kb_id"
-        ],
-        "title": "create_sessionArguments"
-      }
+        "title": "create_sessionArguments",
+        "type": "object"
+      },
+      "legacyInputSchemas": [
+        {
+          "type": "object",
+          "properties": {
+            "kb_id": {
+              "title": "Kb Id",
+              "type": "string"
+            },
+            "max_rounds": {
+              "default": 5,
+              "title": "Max Rounds",
+              "type": "integer"
+            },
+            "enable_rewrite": {
+              "default": true,
+              "title": "Enable Rewrite",
+              "type": "boolean"
+            },
+            "fallback_response": {
+              "default": "Sorry, I cannot answer this question.",
+              "title": "Fallback Response",
+              "type": "string"
+            },
+            "summary_model_id": {
+              "default": "",
+              "title": "Summary Model Id",
+              "type": "string"
+            },
+            "title": {
+              "default": "",
+              "title": "Title",
+              "type": "string"
+            },
+            "description": {
+              "default": "",
+              "title": "Description",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kb_id"
+          ],
+          "title": "create_sessionArguments"
+        }
+      ]
     },
     {
       "name": "get_session",
@@ -813,7 +930,6 @@
     {
       "name": "wiki_index_view",
       "inputSchema": {
-        "type": "object",
         "properties": {
           "kb_id": {
             "title": "Kb Id",
@@ -823,13 +939,86 @@
             "default": 50,
             "title": "Limit",
             "type": "integer"
+          },
+          "page_type": {
+            "default": "",
+            "title": "Page Type",
+            "type": "string"
+          },
+          "cursor": {
+            "default": "",
+            "title": "Cursor",
+            "type": "string"
           }
         },
         "required": [
           "kb_id"
         ],
-        "title": "wiki_index_viewArguments"
-      }
+        "title": "wiki_index_viewArguments",
+        "type": "object"
+      },
+      "legacyInputSchemas": [
+        {
+          "type": "object",
+          "properties": {
+            "kb_id": {
+              "title": "Kb Id",
+              "type": "string"
+            },
+            "limit": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kb_id"
+          ],
+          "title": "wiki_index_viewArguments"
+        }
+      ]
+    },
+    {
+      "name": "wiki_graph",
+      "inputSchema": {
+        "properties": {
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
+          "mode": {
+            "default": "overview",
+            "title": "Mode",
+            "type": "string"
+          },
+          "center": {
+            "default": "",
+            "title": "Center",
+            "type": "string"
+          },
+          "depth": {
+            "default": 1,
+            "title": "Depth",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 500,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "page_types": {
+            "default": "",
+            "title": "Page Types",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kb_id"
+        ],
+        "title": "wiki_graphArguments",
+        "type": "object"
+      },
+      "optional": true
     }
   ]
 }

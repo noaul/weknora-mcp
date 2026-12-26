@@ -308,6 +308,9 @@ function assertKnowledgeBaseArguments(
   if (client.accessType === "full" || rule.kind !== "capability") return;
   if (rule.kbArgument === "kb_id") {
     const kbId = args.kb_id;
+    if (rule.kbArgumentOptional && (kbId === undefined || kbId === null)) {
+      return;
+    }
     if (typeof kbId !== "string") {
       throw new PolicyError("kb_id must be provided");
     }

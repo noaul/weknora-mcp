@@ -27,6 +27,7 @@ describe("MCP tool capability catalog", () => {
     "wiki_search",
     "wiki_read_page",
     "wiki_index_view",
+    "wiki_graph",
   ])("requires knowledge.read and an allowed kb_id for %s", (name) => {
     expect(toolAccessRule(name)).toEqual({
       kind: "capability",
@@ -89,6 +90,15 @@ describe("MCP tool capability catalog", () => {
 
   it.each(["create_tenant", "list_tenants"])("requires tenants.manage for %s", (name) => {
     expect(toolAccessRule(name)).toEqual({ kind: "capability", capabilities: ["tenants.manage"] });
+  });
+
+  it("allows create_session with optional kb_id under conversation.use", () => {
+    expect(toolAccessRule("create_session")).toEqual({
+      kind: "capability",
+      capabilities: ["conversation.use"],
+      kbArgument: "kb_id",
+      kbArgumentOptional: true,
+    });
   });
 
   it("allows list_sessions with conversation.use (results are filtered per client)", () => {

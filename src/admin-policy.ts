@@ -33,6 +33,7 @@ const READ_ONLY_TOOLS = new Set([
   "wiki_search",
   "wiki_read_page",
   "wiki_index_view",
+  "wiki_graph",
 ]);
 
 export function adminToolAnnotations(name: string): ToolAnnotations {

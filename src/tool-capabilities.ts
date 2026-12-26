@@ -8,6 +8,7 @@ export type ToolAccessRule =
       kind: "capability";
       capabilities: McpCapabilityId[];
       kbArgument?: KnowledgeBaseArgument;
+      kbArgumentOptional?: boolean;
       resourceScope?: ResourceScope;
     }
   | { kind: "full" }
@@ -88,6 +89,7 @@ const TOOL_ACCESS_RULES = {
     kind: "capability",
     capabilities: ["conversation.use"],
     kbArgument: "kb_id",
+    kbArgumentOptional: true,
   },
   get_session: {
     kind: "capability",
@@ -142,6 +144,11 @@ const TOOL_ACCESS_RULES = {
     kbArgument: "kb_id",
   },
   wiki_index_view: {
+    kind: "capability",
+    capabilities: ["knowledge.read"],
+    kbArgument: "kb_id",
+  },
+  wiki_graph: {
     kind: "capability",
     capabilities: ["knowledge.read"],
     kbArgument: "kb_id",

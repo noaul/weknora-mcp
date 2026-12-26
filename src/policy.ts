@@ -5,6 +5,7 @@ export const ALLOWED_TOOL_NAMES = [
   "wiki_search",
   "wiki_read_page",
   "wiki_index_view",
+  "wiki_graph",
 ] as const;
 
 export type AllowedToolName = (typeof ALLOWED_TOOL_NAMES)[number];
@@ -33,6 +34,18 @@ const schemas = {
     .object({
       kb_id: z.string().min(1).optional(),
       limit: z.number().int().min(1).max(200).optional(),
+      page_type: z.string().optional(),
+      cursor: z.string().optional(),
+    })
+    .strict(),
+  wiki_graph: z
+    .object({
+      kb_id: z.string().min(1).optional(),
+      mode: z.enum(["overview", "ego"]).optional(),
+      center: z.string().optional(),
+      depth: z.number().int().min(1).max(3).optional(),
+      limit: z.number().int().min(1).max(2000).optional(),
+      page_types: z.string().optional(),
     })
     .strict(),
 } satisfies Record<AllowedToolName, z.ZodType<Record<string, unknown>>>;
