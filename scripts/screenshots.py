@@ -1,4 +1,4 @@
-"""Capture the unified Mail Hub-style WeKnora MCP dashboard using synthetic fixtures."""
+"""Render README screenshots offline with local assets and fictional sample data."""
 from pathlib import Path
 import os
 from playwright.sync_api import sync_playwright
@@ -6,34 +6,35 @@ from playwright.sync_api import sync_playwright
 root = Path(__file__).resolve().parent.parent
 output = root / "docs" / "screenshots"
 output.mkdir(parents=True, exist_ok=True)
-base = "https://wek.uov.me/mcp-console/"
+origin = "https://mcp.example.com"
+base = f"{origin}/mcp-console/"
 
 KB_LIST = [
-    {"id": "51adf856-2722-4a62-be49-b7d1f2cd20b4", "name": "高温腐蚀与合金文献库", "knowledgeCount": 1420, "updatedAt": "2026-12-24T10:15:00Z", "capabilities": {"vector": True, "keyword": True, "wiki": True}},
-    {"id": "14f18c87-26b4-4b51-ac9f-cb57ace46df7", "name": "实验方法与规范手册", "knowledgeCount": 318, "updatedAt": "2026-12-23T18:30:00Z", "capabilities": {"vector": True, "keyword": True, "wiki": False}},
+    {"id": "demo-docs", "name": "示例产品手册", "knowledgeCount": 48, "updatedAt": "2025-01-02T10:15:00Z", "capabilities": {"vector": True, "keyword": True, "wiki": True}},
+    {"id": "demo-faq", "name": "示例常见问题", "knowledgeCount": 12, "updatedAt": "2025-01-01T18:30:00Z", "capabilities": {"vector": True, "keyword": True, "wiki": False}},
 ]
 
 API = {
-    "session": {"username": "admin", "csrfToken": "demo-csrf", "roles": ["weknora-admin"]},
+    "session": {"username": "demo", "csrfToken": "demo-csrf", "roles": ["weknora-admin"]},
     "overview": {
         "knowledgeBases": KB_LIST,
         "services": {"gateway": "healthy"},
         "audit": [
-            {"action": "oauth_client.dynamic_registered", "actor": {"username": "admin"}, "at": "2026-12-24T11:20:00Z", "details": {"label": "ChatGPT (chatgpt.com)"}},
-            {"action": "api_key.created", "actor": {"username": "admin"}, "at": "2026-12-24T09:45:00Z", "details": {"label": "小米手机"}},
+            {"action": "oauth_client.dynamic_registered", "actor": {"username": "demo"}, "at": "2025-01-02T11:20:00Z", "details": {"label": "ChatGPT 示例"}},
+            {"action": "api_key.created", "actor": {"username": "demo"}, "at": "2025-01-02T09:45:00Z", "details": {"label": "示例检索脚本"}},
         ],
     },
     "integrations": {
         "scope": "weknora:mcp",
-        "mcpUrl": "https://wek.uov.me/mcp",
-        "oauth": {"issuer": "https://wek.uov.me/oauth/realms/weknora", "unavailable": False},
+        "mcpUrl": f"{origin}/mcp",
+        "oauth": {"issuer": f"{origin}/oauth/realms/weknora", "unavailable": False},
         "integrations": [
             {
                 "id": "chatgpt", "label": "ChatGPT", "kind": "oauth",
                 "credentials": [{
-                    "clientId": "chatgpt-dcr-9a4e12", "label": "ChatGPT (chatgpt.com)", "kind": "oauth",
+                    "clientId": "demo-chatgpt", "label": "ChatGPT 示例", "kind": "oauth",
                     "enabled": True, "sessionCount": 1, "tokenEndpointAuthMethod": "none", "hasSecret": False,
-                    "redirectUri": "https://chatgpt.com/connector_platform_oauth_redirect",
+                    "redirectUri": "https://client.example.com/callback",
                     "access": {"accessType": "capabilities", "capabilities": ["knowledge.read", "conversation.use"], "knowledgeBaseScope": "all"}
                 }]
             },
@@ -41,9 +42,9 @@ API = {
             {
                 "id": "gemini", "label": "Gemini", "kind": "oauth",
                 "credentials": [{
-                    "clientId": "gemini-dcr-3c8b01", "label": "Gemini Web", "kind": "oauth",
+                    "clientId": "demo-gemini", "label": "Gemini 示例", "kind": "oauth",
                     "enabled": True, "sessionCount": 1, "tokenEndpointAuthMethod": "none", "hasSecret": False,
-                    "redirectUri": "https://gemini.google.com/oauth/callback",
+                    "redirectUri": "https://app.example.com/callback",
                     "access": {"accessType": "capabilities", "capabilities": ["knowledge.read"], "knowledgeBaseScope": "selected", "knowledgeBases": [KB_LIST[0]]}
                 }]
             },
@@ -51,9 +52,9 @@ API = {
             {
                 "id": "apikey", "label": "API Key", "kind": "token",
                 "credentials": [{
-                    "clientId": "apikey-7f12b9", "label": "小米手机", "kind": "token",
+                    "clientId": "demo-script", "label": "示例检索脚本", "kind": "token",
                     "enabled": True,
-                    "access": {"accessType": "capabilities", "capabilities": ["knowledge.read", "conversation.use"], "knowledgeBaseScope": "all"}
+                    "access": {"accessType": "capabilities", "capabilities": ["knowledge.read"], "knowledgeBaseScope": "selected", "knowledgeBases": [KB_LIST[1]]}
                 }]
             },
         ],
@@ -79,27 +80,33 @@ def intercept(route):
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=os.getenv("MCP_TEST_BROWSER"))
     for theme in ["light", "dark"]:
-        page = browser.new_page(color_scheme=theme, viewport={"width": 1366, "height": 860})
+        page = browser.new_page(
+            color_scheme=theme, viewport={"width": 1366, "height": 860},
+            locale="zh-CN", timezone_id="UTC", service_workers="block",
+        )
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.set_default_timeout(5000)
+        page.clock.set_fixed_time("2025-01-02T11:30:00Z")
         page.route("**/*", intercept)
         page.add_init_script(f"localStorage.setItem('weknora-mcp-theme', '{theme}');")
         page.goto(base)
         page.locator(".kpi-grid").wait_for()
-        # Verify DaMail appearance popover
+        # Verify the appearance popover
         page.get_by_role("button", name="外观", exact=True).click()
         page.get_by_role("button", name="酱紫", exact=True).click()
         assert page.evaluate("document.documentElement.getAttribute('data-accent')") == "purple"
         page.get_by_role("button", name="拂晓蓝", exact=True).click()
         page.get_by_role("button", name="关闭外观设置", exact=True).click()
+        page.mouse.move(0, 0)
         page.screenshot(path=output / f"console-{theme}.png", animations="disabled")
 
         # Verify unified client authorization view & responsive width
         page.locator(".sidebar-nav").get_by_role("button", name="客户端授权").click()
         page.locator(".client-list").wait_for()
-        assert "小米手机" in page.locator(".client-list").inner_text()
+        assert "示例检索脚本" in page.locator(".client-list").inner_text()
         assert "ChatGPT" in page.locator(".client-list").inner_text()
+        page.mouse.move(0, 0)
         page.screenshot(path=output / f"clients-{theme}.png", animations="disabled")
 
         page.set_viewport_size({"width": 390, "height": 860})

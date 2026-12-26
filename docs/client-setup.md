@@ -1,107 +1,53 @@
-# Client Setup
+# Client setup
 
-## One connection per application
+Replace `mcp.example.com` with your gateway host. All clients connect to the same
+MCP URL. Give each application its own credential so you can revoke its access
+without interrupting the others.
 
-| Application | Client ID | MCP URL | OAuth scope |
-| --- | --- | --- | --- |
-| ChatGPT | `chatgpt-weknora-read` | `https://wek.uov.me/mcp` | `weknora:mcp` |
-| Claude | `claude-weknora-read` | `https://wek.uov.me/mcp` | `weknora:mcp` |
-| Gemini web | Create `gemini-weknora-xxxxxx` in the console | `https://wek.uov.me/mcp` | `weknora:mcp` |
+| Setting | Example |
+| --- | --- |
+| MCP server URL | `https://mcp.example.com/mcp` |
+| OAuth scope | `weknora:mcp` |
+| Console | `https://mcp.example.com/mcp-console/` |
+| OAuth issuer | `https://mcp.example.com/oauth/realms/weknora` |
+| Protected resource metadata | `https://mcp.example.com/.well-known/oauth-protected-resource/mcp` |
+| Authorization server metadata | `https://mcp.example.com/.well-known/oauth-authorization-server/oauth/realms/weknora` |
 
-The `*-read` suffix is retained for compatibility with the existing installed
-clients. It does not determine access. Open the management console and choose
-按能力 or 全权限 for each client independently.
+## OAuth with dynamic registration
 
-OAuth issuer:
+1. Add a remote MCP server in the application and select OAuth. If the client
+   supports dynamic client registration (DCR), leave optional credentials blank.
+2. The client discovers the registration endpoint and starts the authorization
+   code flow with PKCE S256. Check that the callback host belongs to the app
+   you opened. The client supplies its own display name.
+3. Select only the capabilities you need, then sign in on the gateway and
+   approve the connection. Pending registrations expire after 30 minutes or
+   when the console restarts. If this happens, start again from the client.
+4. Open **客户端授权 → 编辑权限** in the console to review the knowledge bases
+   available to this credential. Refresh tools in the application after changes.
 
-```text
-https://wek.uov.me/oauth/realms/weknora
-```
+## OAuth with a preconfigured client
 
-Authorization endpoint:
+If the application requires a Client ID and Client Secret, open
+**客户端授权 → 预建 OAuth 凭据**. Choose the application type, enter the exact
+redirect URI supplied by the client, and select permissions. Wildcards are
+rejected. Copy the resulting Client ID and one-time secret into the application.
 
-```text
-https://wek.uov.me/oauth/realms/weknora/protocol/openid-connect/auth
-```
+- **ChatGPT and Claude** — use the callback URI displayed in the connector
+  setup or the authorization request. Copy the Client ID from your console.
+  The server policy determines permissions even if a legacy ID ends in `-read`.
+- **Gemini web** — in Connected Apps, choose **Connect to an MCP server**.
+  Enter the MCP URL and open **Additional settings** for the Client ID and
+  Client secret. Use the actual `redirect_uri` from Gemini when creating the
+  credential. Do not guess a callback URL.
 
-Token endpoint:
+## Bearer tokens
 
-```text
-https://wek.uov.me/oauth/realms/weknora/protocol/openid-connect/token
-```
-
-Anonymous Dynamic Client Registration is disabled. Use the Client ID and
-Client Secret shown or rotated in the management console.
-
-## Callback URIs
-
-Use the exact callback URI displayed by the application. Wildcards are not
-accepted.
-
-ChatGPT currently uses:
-
-```text
-https://chatgpt.com/connector_platform_oauth_redirect
-```
-
-For Claude, copy the exact callback URI from its custom connector form. Existing
-callbacks and secrets are preserved during the unified-client migration.
-
-## ChatGPT
-
-1. Add or refresh the remote MCP connector.
-2. Enter `https://wek.uov.me/mcp`.
-3. Enter Client ID `chatgpt-weknora-read` and its Client Secret.
-4. Sign in with the console administrator account on the authorization page.
-5. Refresh actions after changing permissions in the management console.
-
-## Claude
-
-1. Open custom connector setup.
-2. Enter `https://wek.uov.me/mcp`.
-3. Enter Client ID `claude-weknora-read` and its Client Secret.
-4. Sign in with the console administrator account on the authorization page.
-5. Reconnect or refresh tools after changing permissions.
-
-## Gemini web
-
-1. In Gemini's Connected Apps, add a custom app and open **Connect to an MCP server**.
-2. Set **MCP Server URL** to `https://wek.uov.me/mcp` (or your deployment's HTTPS `/mcp` URL).
-3. Confirm the exact OAuth callback URI used by Gemini. In the management console,
-   open **Gemini → 新增凭据**, enter a name and that callback URL, and create the credential.
-   No Google callback URL is preset: use the URI from Gemini's setup information
-   or the `redirect_uri` parameter of its OAuth authorization request. It must be
-   an exact HTTPS URL without wildcards.
-4. Expand **Additional settings** in Gemini. Copy the new credential's **Client ID**
-   into **Client ID** and its one-time **Client Secret** into **Client secret**.
-5. Click **Next** and sign in with the console administrator account on the authorization page.
-6. Manage capabilities and knowledge-base access in that credential's console tab.
-   Reconnect or refresh tools in Gemini after changing permissions.
-
-Gemini credentials are created on demand, so existing deployments do not need a
-seeded Gemini OAuth client or a policy migration. Each credential defaults to
-read-only access on the default knowledge base.
-
-## Credentials and permissions
-
-The console groups access by integration: ChatGPT, Claude, Gemini, and API Key. Each
-integration page has a `连接信息` tab (shared MCP URL and authentication
-details), one tab per credential, and a `新增` tab. Every credential has its own
-capabilities and knowledge-base scope.
-
-- ChatGPT / Claude / Gemini: each credential is a separate OAuth client of the embedded authorization server
-  (`chatgpt-weknora-xxxxxx`, `claude-weknora-xxxxxx`, `gemini-weknora-xxxxxx`) with its own Client ID,
-  Client Secret, callback URL, and sessions. The Client Secret is shown once
-  after creation or rotation.
-- API Key: each key (`apikey-<id>`) is for one app such as the Xiaomi phone,
-  LobeHub, or Codeg. The key and a ready-to-paste configuration are shown once
-  after creation or rotation; old keys cannot be viewed, rotate to get a new
-  one with the same permissions. Configuration formats: HTTP
-  (`{"type": "http", "url": …, "headers": {"Authorization": "Bearer …"}}`),
-  `mcpServers`, and form fields (`wkmcp_…` and `Bearer wkmcp_…` both work).
-
-New credentials start read-only on the default knowledge base. Disable, rotate,
-or delete a credential from its tab; other credentials are unaffected.
+For a script or app that accepts an HTTP header, open **客户端授权 → 新建客户端令牌**.
+Choose the capabilities and knowledge bases, then save the one-time token in
+the application’s secret store. Send it as `Authorization: Bearer <token>`.
+The console also provides HTTP and `mcpServers` configuration examples.
+If a token is lost, reset it and update the application.
 
 ## Permission choices
 

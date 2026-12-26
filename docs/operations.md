@@ -1,11 +1,15 @@
 # Operations
 
+Use your own HTTPS host in place of `mcp.example.com` throughout the examples.
+Replace `FALLBACK_KB_ID` and `FALLBACK_KB_NAME` in both environment files
+with the ID and name of a knowledge base intended for new clients.
+Set the same `OAUTH_ISSUER` in both services. Do the same for `PUBLIC_MCP_URL`.
+
 ## Service map
 
 | Port | Service | Exposure |
 | --- | --- | --- |
 | `18091` | WeKnora REST API | loopback |
-| `18192` | Existing LobeHub MCP | private bridge, unchanged |
 | `18193` | Official WeKnora MCP upstream | loopback |
 | `18194` | Unified OAuth gateway | loopback, published as `/mcp` |
 | `18198` | MCP management console and OAuth server | loopback, published as `/mcp-console/` and `/oauth/realms/weknora/` |
@@ -46,8 +50,9 @@ separate upstream bearer token protects the loopback MCP transport.
 7. Create the console administrator:
    `sudo -u weknora-console node dist/scripts/set-admin-password.js <username>`
    (the password is read from stdin).
-8. Install the OpenResty fragment, validate configuration, and reload.
-9. Restart the upstream, gateway, and console, then run `probe.sh`.
+8. Include the fragment from `deploy/openresty/` in the HTTPS server block,
+   validate the configuration, and reload OpenResty.
+9. Restart the upstream, gateway, and console, then run the [verification commands](#routine-verification).
 
 The policy reader automatically migrates a version-1 knowledge policy to
 version 2 in memory. Both retained clients initially receive `knowledge.read`
@@ -57,7 +62,7 @@ over the prior allow-list. The next console update persists version 2.
 
 Earlier releases used a separate Keycloak and PostgreSQL deployment
 (about 470 MB of memory). The embedded server keeps the issuer
-`https://wek.uov.me/oauth/realms/weknora` and the realm's endpoint paths, so
+`https://mcp.example.com/oauth/realms/weknora` and the realm's endpoint paths, so
 ChatGPT, Claude, and Gemini connectors keep their URL, Client ID, and Client
 Secret. Their Keycloak-issued refresh tokens end with the cutover, so each
 connector asks to sign in once more.
@@ -77,8 +82,8 @@ connector asks to sign in once more.
 3. Remove the `OAUTH_JWKS_URL`, `OAUTH_TOKEN_URL`, `OAUTH_CLIENT_*`,
    `OAUTH_REQUIRED_ROLE`, and `KEYCLOAK_*` lines from `console.env` and delete
    the `oauth-client-secret` and `keycloak-admin-client-secret` files.
-4. Install the new OpenResty fragment, restart the console and gateway, and run
-   `probe.sh`.
+4. Install the new OpenResty fragment, restart the console and gateway, and
+   run the [verification commands](#routine-verification).
 5. Stop Keycloak with `docker compose -f deploy/keycloak-compose.yml down`
    from the previous release. Keep its database volume until every connector
    has signed in again; afterwards remove it with `down -v`.
@@ -88,7 +93,7 @@ connector asks to sign in once more.
 The console login page is:
 
 ```text
-https://wek.uov.me/mcp-console/login
+https://mcp.example.com/mcp-console/login
 ```
 
 The same administrator account signs in to the console and authorizes the
@@ -99,9 +104,10 @@ four password checks run at once across both endpoints; excess attempts return
 HTTP 429 and can be retried later.
 
 The embedded OAuth 2.1 server supports the authorization-code flow with
-mandatory S256 PKCE, confidential clients (`client_secret_basic` or
+mandatory S256 PKCE, dynamic registration, public clients (`none`),
+confidential clients (`client_secret_basic` or
 `client_secret_post`), refresh tokens, and RFC 7009 revocation. Access tokens
-are ES256 JWTs valid for ten minutes with audience `https://wek.uov.me/mcp` and
+are ES256 JWTs valid for ten minutes with audience `https://mcp.example.com/mcp` and
 scope `weknora:mcp`. When a client supplies the optional OAuth `resource`
 parameter on an authorization or token request, it must exactly match
 `PUBLIC_MCP_URL`; other resources return `invalid_target`. Omitting the
@@ -111,8 +117,8 @@ start; deleting `oauth-signing-key.json` and restarting the console invalidates
 every issued access token.
 
 The console can edit OAuth settings, access type, capabilities, knowledge-base
-scope, and default knowledge base. API Key and tenant-member management remain
-unavailable because the reviewed official MCP exposes no corresponding tools.
+scope, and default knowledge base. Gateway Bearer tokens are managed separately
+from WeKnora Tenant API Keys. The console cannot manage upstream tenant keys or members.
 
 ## Import directory
 
@@ -126,13 +132,15 @@ the same directory.
 
 ## Routine verification
 
+Set `PUBLIC_BASE_URL` explicitly to your gateway's HTTPS origin when running the probe.
+
 ```bash
 systemctl status weknora-mcp-gateway --no-pager
 systemctl status weknora-mcp-access-gateway --no-pager
 systemctl status weknora-mcp-console --no-pager
 curl -fsS http://127.0.0.1:18194/readyz
 curl -fsS http://127.0.0.1:18198/healthz
-deploy/scripts/probe.sh
+PUBLIC_BASE_URL=https://mcp.example.com bash deploy/scripts/probe.sh
 ```
 
 After every official MCP or WeKnora upgrade, rerun the full tests and baseline
@@ -161,9 +169,8 @@ web connector with the one-time value.
 Create, rotate, disable, or delete credentials in the console. The gateway
 reads the policy and key files on every request, so changes apply
 immediately. On start the console migrates keys of the former shared token
-clients (`token-weknora`, `xiaomi-weknora-token`, …) into per-key
-`apikey-<id>` clients that keep the shared client's access, then removes the
-legacy policy entries.
+clients into per-key `apikey-<id>` clients that keep the shared client's access,
+then removes the legacy policy entries.
 
 Disabling a client, deleting it, or revoking its sessions takes effect
 immediately: the gateway checks every OAuth access token against the client
@@ -177,5 +184,4 @@ Reset a forgotten administrator password with
 Keep a pre-cutover release directory, a backup of
 `/var/lib/weknora-mcp-console/`, the environment files, the OpenResty fragment,
 and a git tag. Roll back the three sidecar services and configuration as
-one unit; the official WeKnora deployment and the existing service on port
-`18192` remain unchanged.
+one unit. The official WeKnora deployment remains unchanged.
